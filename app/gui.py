@@ -422,16 +422,8 @@ class MainWindow(QMainWindow):
         nav.addWidget(self.btn_next)
         footer_layout.addLayout(nav)
 
-        # Log hanya tampil di halaman 4 (Proses), saat split/export.
-        # Sebelumnya log ada di footer semua halaman, jadi mengganggu fokus.
-        self.log_label = QLabel("Log:")
-        self.log_label.setObjectName("muted")
-        footer_layout.addWidget(self.log_label)
-        self.log = QTextEdit()
-        self.log.setObjectName("logBox")
-        self.log.setReadOnly(True)
-        self.log.setMaximumHeight(96)
-        footer_layout.addWidget(self.log)
+        # Footer hanya navigasi (Kembali / Lanjut). Log sudah pindah
+        # ke dalam halaman 4, di kolom kanan, jadi tidak ada di footer lagi.
         layout.addWidget(footer)
 
         # Overlay "sedang proses" untuk deteksi: menutupi seluruh aplikasi
@@ -879,46 +871,50 @@ class MainWindow(QMainWindow):
 
     # ---------- Halaman 4: Proses ----------
     def _build_page4(self):
+        # Dibagi 2 kolom: kiri export, kanan log. Sebelumnya export
+        # membentang sendiri selebar window, jadi terlihat kebesaran dan
+        # log terpisah di footer bawah. Log dibuat di sini, jadi log hanya
+        # ada di halaman ini (halaman 1-3 tidak punya log).
         page = QWidget()
-        layout = QVBoxLayout(page)
+        layout = QHBoxLayout(page)
         layout.setSpacing(14)
-        # Jangan pakai stretch di atas: itu yang membuat halaman 4 terlihat
-        # kosong melompong saat window dimaksimalkan. Isi menempel ke atas,
-        # sisa ruang kosong hanya di bawah.
-        layout.addSpacing(24)
+
+        left_box = QGroupBox("Export")
+        left_layout = QVBoxLayout(left_box)
+        left_layout.setSpacing(12)
 
         self.status_big = QLabel("Siap export")
         self.status_big.setObjectName("statusBig")
         self.status_big.setAlignment(Qt.AlignCenter)
-        layout.addWidget(self.status_big)
+        left_layout.addWidget(self.status_big)
 
         self.spinner_label = QLabel("")
         self.spinner_label.setAlignment(Qt.AlignCenter)
         self.spinner_label.setObjectName("muted")
-        layout.addWidget(self.spinner_label)
+        left_layout.addWidget(self.spinner_label)
 
         self.percent_label = QLabel("0%")
         self.percent_label.setObjectName("bigPercent")
         self.percent_label.setAlignment(Qt.AlignCenter)
-        layout.addWidget(self.percent_label)
+        left_layout.addWidget(self.percent_label)
 
         self.big_progress = QProgressBar()
-        self.big_progress.setFixedHeight(26)
+        self.big_progress.setFixedHeight(22)
         self.big_progress.setRange(0, 100)
         self.big_progress.setValue(0)
-        layout.addWidget(self.big_progress)
+        left_layout.addWidget(self.big_progress)
 
         self.current_file_label = QLabel("")
         self.current_file_label.setAlignment(Qt.AlignCenter)
         self.current_file_label.setObjectName("muted")
         self.current_file_label.setWordWrap(True)
-        layout.addWidget(self.current_file_label)
+        left_layout.addWidget(self.current_file_label)
 
         self.btn_start_export = QPushButton("Mulai Export")
         self.btn_start_export.setObjectName("primary")
-        self.btn_start_export.setMinimumHeight(48)
+        self.btn_start_export.setMinimumHeight(44)
         self.btn_start_export.clicked.connect(self.export_segments)
-        layout.addWidget(self.btn_start_export)
+        left_layout.addWidget(self.btn_start_export)
 
         row = QHBoxLayout()
         self.btn_open_folder = QPushButton("Buka Folder Hasil")
@@ -928,18 +924,27 @@ class MainWindow(QMainWindow):
         self.btn_again.clicked.connect(self._reset_wizard)
         row.addWidget(self.btn_open_folder, stretch=1)
         row.addWidget(self.btn_again, stretch=1)
-        layout.addLayout(row)
-        layout.addStretch()
+        left_layout.addLayout(row)
+        left_layout.addStretch()
+        layout.addWidget(left_box, stretch=3)
+
+        right_box = QGroupBox("Log")
+        right_layout = QVBoxLayout(right_box)
+        self.log_label = QLabel("Proses deteksi dan export tercatat di sini:")
+        self.log_label.setObjectName("muted")
+        self.log_label.setWordWrap(True)
+        right_layout.addWidget(self.log_label)
+        self.log = QTextEdit()
+        self.log.setObjectName("logBox")
+        self.log.setReadOnly(True)
+        right_layout.addWidget(self.log, stretch=1)
+        layout.addWidget(right_box, stretch=2)
         return page
 
     # ---------- Navigasi wizard ----------
     def _go_to_page(self, index):
         self.current_page = index
         self.stack.setCurrentIndex(index)
-        # Log hanya di halaman terakhir (Proses). Di halaman 1-3 footer
-        # hanya berisi tombol navigasi, supaya fokus tidak terpecah.
-        self.log_label.setVisible(index == 3)
-        self.log.setVisible(index == 3)
         for i, lab in enumerate(self.step_labels):
             if i < index:
                 lab.setObjectName("stepDone")
