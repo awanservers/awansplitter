@@ -647,6 +647,7 @@ class MainWindow(QMainWindow):
         drop_sub.setAlignment(Qt.AlignCenter)
         btn_row = QHBoxLayout()
         btn_row.setSpacing(12)
+        btn_row.addStretch()
         btn_file = QPushButton("Pilih File Mix...")
         btn_file.setObjectName("primary")
         btn_file.setFixedWidth(200)
@@ -656,9 +657,10 @@ class MainWindow(QMainWindow):
         btn_yt.setFixedWidth(220)
         btn_yt.clicked.connect(self._open_yt_dialog)
         btn_row.addWidget(btn_yt)
+        btn_row.addStretch()
         drop_layout.addWidget(drop_hint)
         drop_layout.addWidget(drop_sub)
-        drop_layout.addLayout(btn_row, alignment=Qt.AlignCenter)
+        drop_layout.addLayout(btn_row)
         layout.addWidget(drop)
 
         # Kartu metadata
