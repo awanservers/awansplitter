@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import subprocess
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -57,6 +58,36 @@ def segments_from_cut_points(
         boundaries.append(cut)
         last_cut = cut
     return _make_segments(boundaries, duration)
+
+
+def resplit_segment(
+    segments: list[Segment],
+    index: int,
+    cut_points: list[float],
+    min_track_length: float = 30.0,
+) -> list[Segment]:
+    """Pecah ulang satu segmen jadi beberapa sub-segmen.
+
+    `index` 0-based, `cut_points` waktu potong absolut (detik). Titik
+    yang di luar segmen atau terlalu dekat dengan ujungnya dilewati.
+    Kalau tidak ada potongan baru yang valid, daftar asli dikembalikan
+    apa adanya (objek yang sama). Kalau berhasil, daftar baru dikembalikan
+    dengan nomor lagu diurutkan ulang dari awal; nama yang sudah diedit
+    user tetap dipertahankan, sub-segmen baru memakai nama default.
+    """
+    seg = segments[index]
+    inner = [c - seg.start for c in cut_points if seg.start < c < seg.end]
+    subs = segments_from_cut_points(seg.duration, inner, min_track_length)
+    if len(subs) <= 1:
+        return segments
+    new_subs = [
+        Segment(index=0, start=s.start + seg.start, end=s.end + seg.start)
+        for s in subs
+    ]
+    merged = segments[:index] + new_subs + segments[index + 1:]
+    for i, s in enumerate(merged, start=1):
+        s.index = i
+    return merged
 
 
 def segments_from_silences(
@@ -118,11 +149,17 @@ def export_segment(
     output_dir: str | Path,
     output_format: str = "mp3",
     bitrate: str = "192k",
+    stop_check: Callable[[], bool] | None = None,
 ) -> Path:
     """Export satu segmen. Re-encode supaya titik potong akurat per detik.
 
     -ss ditaruh SETELAH -i (bukan sebelum) supaya akurat, dengan biaya
     proses sedikit lebih lama. Untuk mix 2 jam ini sepadan.
+
+    `stop_check` dipanggil berkala selama ffmpeg jalan; kalau mengembalikan
+    True, ffmpeg dimatikan dan RuntimeError("Export dibatalkan") dilempar.
+    Tanpa ini, menutup aplikasi saat export jalan akan meninggalkan ffmpeg
+    yang terus berjalan sendiri di belakang (CPU 100%).
     """
     ffmpeg = find_ffmpeg()
     output_dir = Path(output_dir)
@@ -147,12 +184,28 @@ def export_segment(
         *codec_args,
         str(output_path),
     ]
-    result = subprocess.run(
-        cmd, capture_output=True, text=True, timeout=3600, **no_window_kwargs()
+    proc = subprocess.Popen(
+        cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        text=True, **no_window_kwargs(),
     )
-    if result.returncode != 0:
+    try:
+        while proc.poll() is None:
+            if stop_check is not None and stop_check():
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=5)
+                raise RuntimeError("Export dibatalkan")
+            time.sleep(0.05)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+    _, stderr = proc.communicate()
+    if proc.returncode != 0:
         raise RuntimeError(
-            f"Gagal export {segment.display_name()}: {result.stderr[-500:]}"
+            f"Gagal export {segment.display_name()}: {stderr[-500:]}"
         )
     return output_path
 
@@ -164,10 +217,16 @@ def export_all(
     output_format: str = "mp3",
     bitrate: str = "192k",
     on_progress: Callable[[int, int, Segment, Path], None] | None = None,
+    stop_check: Callable[[], bool] | None = None,
 ) -> list[Path]:
     results: list[Path] = []
     for i, seg in enumerate(segments, start=1):
-        out = export_segment(input_path, seg, output_dir, output_format, bitrate)
+        if stop_check is not None and stop_check():
+            raise RuntimeError("Export dibatalkan")
+        out = export_segment(
+            input_path, seg, output_dir, output_format, bitrate,
+            stop_check=stop_check,
+        )
         results.append(out)
         if on_progress:
             on_progress(i, len(segments), seg, out)
