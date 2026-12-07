@@ -77,6 +77,25 @@ def test_youtube_dialog_terbangun():
         dlg.close()
 
 
+def _make_dip_wav(path):
+    """WAV 7 detik: keras 3 detik, pelan 1 detik, keras 3 detik."""
+    import math
+    import wave
+
+    rate = 8000
+    frames = bytearray()
+    for i in range(rate * 7):
+        t = i / rate
+        amp = 0.05 if 3.0 <= t < 4.0 else 0.9
+        sample = int(amp * 32767 * math.sin(2 * math.pi * 440 * t))
+        frames += sample.to_bytes(2, "little", signed=True)
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(bytes(frames))
+
+
 def _click_dialog_button(text):
     """Klik tombol ModernDialog yang sedang tampil (dipakai dari QTimer)."""
     from PySide6.QtWidgets import QApplication, QPushButton
@@ -157,6 +176,96 @@ def test_tombol_aksi_ada_empat_termasuk_pecah():
         assert widget is not None
         texts = {b.text() for b in widget.findChildren(QPushButton)}
         assert texts == {"▶", "✂", "✏", "✕"}
+    finally:
+        win.close()
+
+
+@pytest.mark.ffmpeg
+def test_pecah_ulang_segmen_dan_urungkan(tmp_path):
+    """Tombol ✂ memecah satu segmen (dipakai setting sensitif 1 dtk/3 dB
+    di sini), dan 'Urungkan pecah' mengembalikan daftar semula."""
+    _qapp()
+    import time
+
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QApplication
+
+    from app.gui import MainWindow
+    from app.splitter import Segment
+
+    wav = tmp_path / "dip.wav"
+    _make_dip_wav(wav)
+    win = MainWindow()
+    try:
+        win.show()
+        win.input_path = str(wav)
+        win._ask_resplit_settings = lambda seg: (1.0, 3.0)
+
+        def _tunggu_sampai(pred, detik=10):
+            for _ in range(int(detik * 20)):
+                QApplication.processEvents()
+                if pred():
+                    return True
+                time.sleep(0.05)
+            return False
+
+        # Pecah, klik OK di dialog sukses.
+        poll = QTimer()
+        poll.setInterval(100)
+        poll.timeout.connect(
+            lambda: _click_dialog_button("OK") and poll.stop())
+        poll.start()
+        win.segments = [Segment(1, 0.0, 200.0)]
+        win._resplit_row(0)
+        assert _tunggu_sampai(lambda: len(win.segments) == 2), "tidak terpecah"
+        poll.stop()
+        assert [round(s.start, 1) for s in win.segments] == [0.0, 3.5]
+
+        # Pecah lagi, klik 'Urungkan pecah' -> daftar kembali seperti semula.
+        # (Predikat pakai flag klik, bukan len==1, karena len sudah 1
+        # sebelum deteksi selesai.)
+        state = {"clicked": False}
+
+        def _poll_undo():
+            if _click_dialog_button("Urungkan pecah"):
+                state["clicked"] = True
+                poll2.stop()
+
+        poll2 = QTimer()
+        poll2.setInterval(100)
+        poll2.timeout.connect(_poll_undo)
+        poll2.start()
+        win.segments = [Segment(1, 0.0, 200.0)]
+        win._resplit_row(0)
+        assert _tunggu_sampai(
+            lambda: state["clicked"] and len(win.segments) == 1
+        ), "tidak terurungkan"
+        poll2.stop()
+        assert [(s.start, s.end) for s in win.segments] == [(0.0, 200.0)]
+    finally:
+        win.close()
+
+
+def test_persen_dan_progress_tersembunyi_sebelum_export():
+    """Halaman export (idle) hanya tampilkan ringkasan; persen, bar, dan
+    spinner baru muncul saat export dimulai."""
+    _qapp()
+    from app.gui import MainWindow
+    from app.splitter import Segment
+
+    win = MainWindow()
+    try:
+        win.show()
+        win.segments = [Segment(1, 0.0, 60.0)]
+        win._refresh_page4_summary()
+        assert win.status_big.text().startswith("Siap export")
+        assert win.percent_label.isHidden()
+        assert win.big_progress.isHidden()
+        assert win.spinner_label.isHidden()
+        win._show_export_progress_widgets()
+        assert not win.percent_label.isHidden()
+        assert not win.big_progress.isHidden()
+        assert not win.spinner_label.isHidden()
     finally:
         win.close()
 
