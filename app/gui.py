@@ -881,7 +881,10 @@ class MainWindow(QMainWindow):
         box_layout.setSpacing(12)
         box_layout.addWidget(QLabel("Folder output:"))
         out_row = QHBoxLayout()
-        self.output_edit = QLineEdit(str(Path.home() / "Music" / "AudioSplitter"))
+        # Default sengaja kosong: user yang pilih sendiri foldernya, supaya
+        # tidak lupa hasil export-nya tersimpan di mana.
+        self.output_edit = QLineEdit()
+        self.output_edit.setPlaceholderText("Belum dipilih – klik Pilih... untuk memilih folder")
         out_row.addWidget(self.output_edit, stretch=1)
         btn_out = QPushButton("Pilih...")
         btn_out.setFixedWidth(90)
@@ -1379,6 +1382,8 @@ class MainWindow(QMainWindow):
         from PySide6.QtCore import QUrl
         from PySide6.QtGui import QDesktopServices
 
+        if not self.output_edit.text().strip():
+            return
         QDesktopServices.openUrl(QUrl.fromLocalFile(self.output_edit.text()))
 
     def set_input_file(self, path: Path):
@@ -1514,7 +1519,11 @@ class MainWindow(QMainWindow):
 
         output_dir = self.output_edit.text().strip()
         if not output_dir:
-            self._show_dialog("warning", "Folder output kosong", "Pilih folder output.")
+            self._show_dialog(
+                "warning", "Folder output belum dipilih",
+                "Pilih dulu folder penyimpanannya, misal D:\\Audio Splitter, "
+                "supaya hasil export-nya tidak hilang entah di mana.",
+            )
             return
 
         self._go_to_page(3)
