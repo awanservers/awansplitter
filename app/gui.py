@@ -51,6 +51,7 @@ from PySide6.QtWidgets import (
 from .ffmpeg_utils import (
     check_ffmpeg_available,
     detect_silences,
+    detect_volume_valleys,
     format_time,
     get_audio_info,
     no_window_kwargs,
@@ -59,6 +60,7 @@ from .ffmpeg_utils import (
 from .splitter import (
     Segment,
     export_all,
+    segments_from_cut_points,
     segments_equal,
     segments_from_silences,
     segments_from_timestamps,
@@ -665,6 +667,7 @@ class MainWindow(QMainWindow):
             "Manual - daftar timestamp",
             "Bagi rata - jumlah lagu",
             "Bagi rata - per menit",
+            "Otomatis - lembah volume (untuk mix DJ)",
         ])
         self.mode_combo.currentIndexChanged.connect(self._update_mode_ui)
         box_layout.addWidget(self.mode_combo)
@@ -691,6 +694,31 @@ class MainWindow(QMainWindow):
         self.silence_widget = QWidget()
         self.silence_widget.setLayout(silence_layout)
         box_layout.addWidget(self.silence_widget)
+
+        # Lembah volume: untuk mix DJ yang tidak pernah sunyi. Potong di
+        # titik volume paling rendah dibanding sekitarnya. Pakai min.
+        # durasi lagu yang sama dengan mode sunyi.
+        valley_layout = QVBoxLayout()
+        valley_layout.setSpacing(6)
+        valley_layout.addWidget(QLabel("Sensitivitas lembah"))
+        self.valley_combo = _combo(
+            [("Tinggi (2 dB) - lebih banyak potongan", 2.0),
+             ("Sedang (3 dB)", 3.0),
+             ("Rendah (5 dB) - hanya lembah yang jelas", 5.0)],
+            current=3.0)
+        valley_layout.addWidget(self.valley_combo)
+        valley_layout.addWidget(QLabel("Min. durasi lagu"))
+        self.valley_track_combo = _combo(
+            [("15 detik", 15), ("30 detik", 30), ("60 detik", 60), ("90 detik", 90)],
+            current=30)
+        valley_layout.addWidget(self.valley_track_combo)
+        valley_hint = QLabel("Cari titik volume paling rendah di sekitarnya. Cocok untuk mix DJ yang lagunya crossfade dan tidak pernah sunyi.")
+        valley_hint.setObjectName("muted")
+        valley_hint.setWordWrap(True)
+        valley_layout.addWidget(valley_hint)
+        self.valley_widget = QWidget()
+        self.valley_widget.setLayout(valley_layout)
+        box_layout.addWidget(self.valley_widget)
 
         self.timestamp_edit = QPlainTextEdit()
         self.timestamp_edit.setPlaceholderText(
@@ -1253,6 +1281,7 @@ class MainWindow(QMainWindow):
         self.silence_widget.setVisible(mode == 0)
         self.timestamp_edit.setVisible(mode == 1)
         self.equal_widget.setVisible(mode in (2, 3))
+        self.valley_widget.setVisible(mode == 4)
 
     def pick_file(self):
         path, _ = QFileDialog.getOpenFileName(
@@ -1373,6 +1402,18 @@ class MainWindow(QMainWindow):
                 self.segments = segments_from_timestamps(self.duration, timestamps)
             elif mode == 2:
                 self.segments = segments_equal(self.duration, count=int(self.count_combo.currentData()))
+            elif mode == 4:
+                self._log("Mendeteksi lembah volume (untuk mix DJ)...")
+                valleys = detect_volume_valleys(
+                    self.input_path,
+                    min_track_length=float(self.valley_track_combo.currentData()),
+                    prominence_db=float(self.valley_combo.currentData()),
+                )
+                self._log(f"Ditemukan {len(valleys)} lembah volume.")
+                self.segments = segments_from_cut_points(
+                    self.duration, valleys,
+                    min_track_length=float(self.valley_track_combo.currentData()),
+                )
             else:
                 self.segments = segments_equal(
                     self.duration, minutes_per_part=float(self.minutes_combo.currentData())
@@ -1394,6 +1435,11 @@ class MainWindow(QMainWindow):
                 self._log(
                     "Tips: hanya 1 lagu terdeteksi. Coba ambang sunyi -30 dB atau "
                     "min. jeda lebih kecil, atau pakai mode timestamp manual."
+                )
+            if mode == 4 and len(self.segments) <= 1:
+                self._log(
+                    "Tips: hanya 1 lagu terdeteksi. Coba sensitivitas Tinggi (2 dB), "
+                    "atau pakai mode timestamp manual."
                 )
         finally:
             self._hide_process_overlay()
