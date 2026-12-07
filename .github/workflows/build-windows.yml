@@ -42,7 +42,11 @@ jobs:
           Copy-Item "$($ffmpegDir.FullName)/bin/ffplay.exe" ffmpeg/bin/ffplay.exe
           ffmpeg/bin/ffmpeg.exe -version
 
-      - name: Run tests (logika saja, tanpa GUI)
+      # Tes logika + smoke test GUI (MainWindow dibangun beneran, offscreen).
+      # Crash v0.3.2 lolos karena sebelumnya GUI tidak pernah dibangun di CI.
+      - name: Run tests (logika + smoke test GUI offscreen)
+        env:
+          QT_QPA_PLATFORM: offscreen
         run: python -m pytest tests/ -v -m "not ffmpeg"
 
       - name: Build EXE with PyInstaller
