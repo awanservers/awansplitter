@@ -203,18 +203,29 @@ def detect_silences(
 
 def get_rms_series(
     path: str | Path, window_sec: float = 1.0, sample_rate: int = 8000,
+    start: float = 0.0, end: float | None = None,
 ) -> list[float]:
     """Volume (RMS, dB) tiap jendela waktu, dihitung dari audio yang
     di-decode ffmpeg jadi PCM mono 8 kHz. Dipakai deteksi lembah volume:
     mix DJ jarang benar-benar sunyi, tapi pergantian lagu biasanya
-    ditandai volume yang turun sesaat dibanding sekitarnya."""
+    ditandai volume yang turun sesaat dibanding sekitarnya.
+
+    `start`/`end` membatasi rentang yang di-decode (dipakai untuk
+    mendeteksi ulang satu segmen saja, tanpa decode seluruh file).
+    Indeks ke-i berarti waktu absolut `start + i * window_sec`.
+    """
     import array
     import math
     import sys
 
     ffmpeg = find_ffmpeg()
-    cmd = [
-        ffmpeg, "-v", "error", "-i", str(path),
+    cmd = [ffmpeg, "-v", "error"]
+    if start > 0:
+        cmd += ["-ss", f"{start:.3f}"]
+    if end is not None and end > start:
+        cmd += ["-t", f"{end - start:.3f}"]
+    cmd += [
+        "-i", str(path),
         "-vn", "-ac", "1", "-ar", str(sample_rate), "-f", "s16le", "-",
     ]
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, **no_window_kwargs())
@@ -243,6 +254,8 @@ def detect_volume_valleys(
     prominence_db: float = 3.0,
     window_sec: float = 1.0,
     smooth_sec: float = 3.0,
+    start: float = 0.0,
+    end: float | None = None,
 ) -> list[float]:
     """Cari titik potong di lembah volume: titik di mana volume paling
     rendah dibanding sekitarnya, dan setidaknya `prominence_db` lebih
@@ -252,10 +265,11 @@ def detect_volume_valleys(
     digabung jadi satu potongan di tengahnya, supaya satu transisi
     tidak menghasilkan beberapa potongan.
 
-    Mengembalikan daftar waktu potong (detik), sudah diurutkan dan
-    berjarak minimal `min_track_length` satu sama lain.
+    Mengembalikan daftar waktu potong (detik, absolut), sudah diurutkan
+    dan berjarak minimal `min_track_length` satu sama lain. `start`/`end`
+    membatasi rentang yang diperiksa (untuk deteksi ulang satu segmen).
     """
-    series = get_rms_series(path, window_sec=window_sec)
+    series = get_rms_series(path, window_sec=window_sec, start=start, end=end)
     if len(series) < 3:
         return []
     # Ratakan sedikit (3 detik) supaya fluktuasi kecil tidak jadi lembah
@@ -284,18 +298,19 @@ def detect_volume_valleys(
             groups[-1].append(i)
         else:
             groups.append([i])
-    candidates: list[tuple[float, float]] = []  # (kedalaman, waktu)
+    candidates: list[tuple[float, float]] = []  # (kedalaman, waktu absolut)
     for group in groups:
         mid = group[len(group) // 2]
         plo = max(0, mid - prominence_radius)
         phi = min(len(smooth), mid + prominence_radius + 1)
         depth = max(smooth[plo:phi]) - smooth[mid]
-        candidates.append((depth, mid * window_sec))
+        candidates.append((depth, start + mid * window_sec))
     # Ambil yang paling dalam dulu, tolak yang terlalu dekat dengan
-    # potongan yang sudah diterima (min. jarak lagu).
+    # potongan yang sudah diterima (min. jarak lagu) atau dengan awal
+    # rentang yang diperiksa.
     cuts: list[float] = []
     for _depth, cut in sorted(candidates, reverse=True):
-        if cut < min_track_length:
+        if cut - start < min_track_length:
             continue
         if any(abs(cut - c) < min_track_length for c in cuts):
             continue
