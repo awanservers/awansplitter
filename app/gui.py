@@ -257,9 +257,39 @@ class YouTubeDialog(QDialog):
         btns.addWidget(btn_cancel)
         btns.addWidget(self.btn_download)
         layout.addLayout(btns)
+        # File MP3 hasil download menumpuk di folder Downloads kalau tidak
+        # pernah dibersihkan. Tombol ini menghapusnya setelah konfirmasi.
+        clean_row = QHBoxLayout()
+        btn_clean = QPushButton("Bersihkan file unduhan...")
+        btn_clean.setObjectName("muted")
+        btn_clean.clicked.connect(self._clean_downloads)
+        clean_row.addStretch()
+        clean_row.addWidget(btn_clean)
+        layout.addLayout(clean_row)
+
+    def _clean_downloads(self):
+        from .youtube import clean_downloads, default_download_dir
+
+        out_dir = default_download_dir()
+        files = [p for p in out_dir.iterdir() if p.is_file()] if out_dir.is_dir() else []
+        if not files:
+            show_dialog(self, "info", "Folder unduhan sudah kosong",
+                        f"Tidak ada file di:\n{out_dir}")
+            return
+        total_mb = sum(p.stat().st_size for p in files) / 1024 / 1024
+        if not show_dialog(
+            self, "warning", "Hapus semua file unduhan?",
+            f"Ada {len(files)} file ({total_mb:.1f} MB) di:\n{out_dir}\n\n"
+            "File yang sudah di-split tetap aman di folder output kamu, "
+            "yang dihapus hanya file mix hasil download di sini.",
+            secondary_text="Hapus Semua",
+        ):
+            return
+        count, freed = clean_downloads(out_dir)
+        self.status.setText(f"Dibersihkan: {count} file ({freed / 1024 / 1024:.1f} MB).")
 
     def _start_download(self):
-        from .youtube import is_youtube_url
+        from .youtube import default_download_dir, is_youtube_url
 
         url = self.url_edit.text().strip()
         if not url:
@@ -275,7 +305,7 @@ class YouTubeDialog(QDialog):
         self.progress.setVisible(True)
         self.progress.setValue(0)
         self.status.setText("Mulai download...")
-        out_dir = str(Path.home() / "Music" / "AudioSplitter" / "Downloads")
+        out_dir = str(default_download_dir())
         self.worker = DownloadWorker(url, out_dir, self)
         self.worker.progress.connect(self._on_progress)
         self.worker.finished.connect(self._on_finished)
