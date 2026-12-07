@@ -39,6 +39,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path ffmpeg/bin | Out-Null
           Copy-Item "$($ffmpegDir.FullName)/bin/ffmpeg.exe" ffmpeg/bin/ffmpeg.exe
           Copy-Item "$($ffmpegDir.FullName)/bin/ffprobe.exe" ffmpeg/bin/ffprobe.exe
+          Copy-Item "$($ffmpegDir.FullName)/bin/ffplay.exe" ffmpeg/bin/ffplay.exe
           ffmpeg/bin/ffmpeg.exe -version
 
       - name: Run tests (logika saja, tanpa GUI)
@@ -46,7 +47,7 @@ jobs:
 
       - name: Build EXE with PyInstaller
         run: |
-          pyinstaller --noconfirm --clean --windowed --onefile --name AudioSplitter --add-binary "ffmpeg/bin/ffmpeg.exe;." --add-binary "ffmpeg/bin/ffprobe.exe;." main.py
+          pyinstaller --noconfirm --clean --windowed --onefile --name AudioSplitter --add-binary "ffmpeg/bin/ffmpeg.exe;." --add-binary "ffmpeg/bin/ffprobe.exe;." --add-binary "ffmpeg/bin/ffplay.exe;." main.py
 
       - name: Upload EXE artifact
         uses: actions/upload-artifact@v4
