@@ -193,6 +193,30 @@ class ExportWorker(QThread):
             self.failed.emit(str(exc))
 
 
+class DownloadWorker(QThread):
+    """Download MP3 dari YouTube di thread sendiri, supaya UI tidak beku."""
+    progress = Signal(int, str)
+    finished = Signal(str)
+    failed = Signal(str)
+
+    def __init__(self, url: str, out_dir: str, parent=None):
+        super().__init__(parent)
+        self.url = url
+        self.out_dir = out_dir
+
+    def run(self):
+        from .youtube import download_audio
+
+        try:
+            def cb(pct, status):
+                self.progress.emit(int(pct), status)
+
+            path = download_audio(self.url, self.out_dir, cb)
+            self.finished.emit(str(path))
+        except Exception as exc:  # noqa: BLE001
+            self.failed.emit(str(exc))
+
+
 class ModernDialog(QDialog):
     """Dialog notifikasi modern, menggantikan QMessageBox bawaan Windows.
 
@@ -534,6 +558,34 @@ class MainWindow(QMainWindow):
         drop_layout.addWidget(drop_sub)
         drop_layout.addWidget(btn_file, alignment=Qt.AlignCenter)
         layout.addWidget(drop)
+
+        # Pilihan kedua: download MP3 dari YouTube pakai link video.
+        yt_box = QGroupBox("Dari YouTube")
+        yt_layout = QVBoxLayout(yt_box)
+        yt_hint = QLabel("Tempel link video YouTube, nanti di-download jadi MP3 lalu langsung masuk ke wizard.")
+        yt_hint.setObjectName("muted")
+        yt_hint.setWordWrap(True)
+        yt_layout.addWidget(yt_hint)
+        yt_row = QHBoxLayout()
+        self.yt_url_edit = QLineEdit()
+        self.yt_url_edit.setPlaceholderText("https://www.youtube.com/watch?v=...")
+        yt_row.addWidget(self.yt_url_edit, stretch=1)
+        self.btn_yt_download = QPushButton("Download MP3")
+        self.btn_yt_download.setObjectName("primary")
+        self.btn_yt_download.setFixedWidth(160)
+        self.btn_yt_download.clicked.connect(self._start_yt_download)
+        yt_row.addWidget(self.btn_yt_download)
+        yt_layout.addLayout(yt_row)
+        self.yt_progress = QProgressBar()
+        self.yt_progress.setRange(0, 100)
+        self.yt_progress.setValue(0)
+        self.yt_progress.setVisible(False)
+        yt_layout.addWidget(self.yt_progress)
+        self.yt_status = QLabel("")
+        self.yt_status.setObjectName("muted")
+        self.yt_status.setWordWrap(True)
+        yt_layout.addWidget(self.yt_status)
+        layout.addWidget(yt_box)
 
         # Kartu metadata
         self.meta_box = QGroupBox("Info lagu")
@@ -1209,6 +1261,53 @@ class MainWindow(QMainWindow):
         )
         if path:
             self.set_input_file(Path(path))
+
+    def _start_yt_download(self):
+        from .youtube import is_youtube_url
+
+        url = self.yt_url_edit.text().strip()
+        if not url:
+            self._show_dialog("warning", "Link kosong", "Tempel dulu link video YouTube-nya.")
+            return
+        if not is_youtube_url(url):
+            self._show_dialog(
+                "warning", "Link bukan video YouTube",
+                "Link harus link video YouTube, contoh:\nhttps://www.youtube.com/watch?v=...",
+            )
+            return
+        self.btn_yt_download.setEnabled(False)
+        self.yt_progress.setVisible(True)
+        self.yt_progress.setValue(0)
+        self.yt_status.setText("Mulai download...")
+        out_dir = str(Path.home() / "Music" / "AudioSplitter" / "Downloads")
+        self.yt_worker = DownloadWorker(url, out_dir, self)
+        self.yt_worker.progress.connect(self._on_yt_progress)
+        self.yt_worker.finished.connect(self._on_yt_finished)
+        self.yt_worker.failed.connect(self._on_yt_failed)
+        self.yt_worker.start()
+
+    def _on_yt_progress(self, pct: int, status: str):
+        self.yt_progress.setValue(pct)
+        self.yt_status.setText(status)
+
+    def _on_yt_finished(self, path: str):
+        self.btn_yt_download.setEnabled(True)
+        self.yt_progress.setVisible(False)
+        self.yt_status.setText(f"Selesai: {Path(path).name}")
+        self._log(f"Download YouTube selesai: {path}")
+        self.set_input_file(Path(path))
+
+    def _on_yt_failed(self, message: str):
+        self.btn_yt_download.setEnabled(True)
+        self.yt_progress.setVisible(False)
+        self.yt_status.setText("Download gagal.")
+        self._log(f"Download YouTube gagal: {message}")
+        self._show_dialog(
+            "warning", "Download gagal",
+            "Tidak bisa download video ini.\n"
+            "Coba link lain, atau download manual lalu pilih dari PC.\n\n"
+            f"Detail: {message[:300]}",
+        )
 
     def pick_output_dir(self):
         path = QFileDialog.getExistingDirectory(self, "Pilih folder output")
