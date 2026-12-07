@@ -1,4 +1,4 @@
-"""GUI AudioSplitter - PySide6, tema terang yang rapi.
+"""GUI AudioSplitter - PySide6, tema dark modern deep blue.
 
 Alur pakai:
 1. Pilih / drag-drop file mix (MP3/WAV/FLAC)
@@ -6,9 +6,9 @@ Alur pakai:
 3. Cek & edit tabel (nama, mulai, akhir) kalau ada yang meleset
 4. Pilih folder output + format, klik 'Export Semua'
 
-Perbaikan v0.1.3: tema terang eksplisit supaya tidak ikut dark mode Windows
-yang membuat kontrol terpotong, lebar spinbox dibuat tetap, dan lebar kolom
-tabel dibuat proporsional.
+v0.1.4: tema dark deep blue eksplisit (#0b1220 / #16213a, aksen #3b82f6).
+Tetap jaga perbaikan v0.1.3: spinbox lebar tetap 96px supaya nilai tidak
+terpotong, dan kolom tabel proporsional.
 """
 from __future__ import annotations
 
@@ -55,55 +55,70 @@ from .splitter import (
     segments_from_timestamps,
 )
 
-# Tema terang eksplisit. Tanpa ini, Qt mengikuti dark mode Windows dan
-# spinbox / tombol jadi gepeng dan nilainya terpotong seperti di v0.1.2.
+# Tema dark modern deep blue, eksplisit. Palet: latar #0b1220, kartu #16213a,
+# input #0f1b33, garis #2b3a55, teks #e2e8f0, teks redup #94a3b8,
+# aksen biru #3b82f6. Jangan biarkan Qt mengikuti tema Windows apa adanya,
+# itu yang membuat v0.1.2 jadi gepeng dan terpotong.
 STYLE = """
-QWidget { font-family: "Segoe UI", sans-serif; font-size: 10pt; color: #1f2937; }
-QMainWindow { background: #f3f4f6; }
+QWidget { font-family: "Segoe UI", sans-serif; font-size: 10pt; color: #e2e8f0; }
+QMainWindow { background: #0b1220; }
 QGroupBox {
-    background: white; border: 1px solid #d1d5db; border-radius: 10px;
-    margin-top: 10px; padding: 14px 14px 12px 14px; font-weight: 600;
+    background: #16213a; border: 1px solid #2b3a55; border-radius: 12px;
+    margin-top: 10px; padding: 14px 14px 12px 14px; font-weight: 600; color: #f1f5f9;
 }
-QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 6px; color: #111827; }
-QLabel { color: #1f2937; }
-QLabel#muted { color: #6b7280; }
-QLabel#title { font-size: 16pt; font-weight: 700; color: #111827; }
-QLabel#subtitle { color: #6b7280; font-size: 9pt; }
+QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 6px; color: #f8fafc; }
+QLabel { color: #e2e8f0; }
+QLabel#muted { color: #94a3b8; }
+QLabel#title { font-size: 16pt; font-weight: 700; color: #f8fafc; }
+QLabel#subtitle { color: #94a3b8; font-size: 9pt; }
 QFrame#dropZone {
-    background: white; border: 2px dashed #93c5fd; border-radius: 10px;
+    background: #16213a; border: 2px dashed #3b82f6; border-radius: 12px;
 }
 QPushButton {
-    background: white; border: 1px solid #d1d5db; border-radius: 8px;
-    padding: 8px 16px; min-height: 32px;
+    background: #1e293b; border: 1px solid #334155; border-radius: 8px;
+    padding: 8px 16px; min-height: 32px; color: #e2e8f0;
 }
-QPushButton:hover { background: #f9fafb; border-color: #9ca3af; }
+QPushButton:hover { background: #273449; border-color: #475569; }
 QPushButton#primary {
     background: #2563eb; border: 1px solid #2563eb; color: white;
     font-weight: 600; min-height: 38px;
 }
-QPushButton#primary:hover { background: #1d4ed8; }
-QPushButton#primary:disabled { background: #93c5fd; border-color: #93c5fd; }
+QPushButton#primary:hover { background: #3b82f6; border-color: #3b82f6; }
+QPushButton#primary:disabled { background: #1e3a5f; border-color: #1e3a5f; color: #94a3b8; }
 QComboBox, QLineEdit, QPlainTextEdit, QTextEdit, QSpinBox, QDoubleSpinBox {
-    background: white; border: 1px solid #d1d5db; border-radius: 8px;
-    padding: 6px 8px; min-height: 32px; selection-background-color: #2563eb;
+    background: #0f1b33; border: 1px solid #334155; border-radius: 8px;
+    padding: 6px 8px; min-height: 32px; color: #f1f5f9;
+    selection-background-color: #2563eb; selection-color: white;
 }
 QComboBox:focus, QLineEdit:focus, QPlainTextEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus {
-    border: 1px solid #2563eb;
+    border: 1px solid #60a5fa;
+}
+QComboBox QAbstractItemView {
+    background: #16213a; color: #e2e8f0; border: 1px solid #334155;
+    selection-background-color: #2563eb;
 }
 QSpinBox, QDoubleSpinBox { padding-right: 4px; }
-QTableWidget {
-    background: white; border: 1px solid #d1d5db; border-radius: 10px;
-    gridline-color: #e5e7eb; alternate-background-color: #f9fafb;
+QSpinBox::up-button, QSpinBox::down-button, QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {
+    background: #1e293b; border: none; width: 18px;
 }
+QTableWidget {
+    background: #16213a; border: 1px solid #2b3a55; border-radius: 12px;
+    gridline-color: #2b3a55; alternate-background-color: #1b2947; color: #e2e8f0;
+}
+QTableWidget::item:selected { background: #2563eb; color: white; }
 QHeaderView::section {
-    background: #f3f4f6; color: #374151; font-weight: 600;
-    border: none; border-bottom: 1px solid #d1d5db; padding: 8px;
+    background: #0f1b33; color: #cbd5e1; font-weight: 600;
+    border: none; border-bottom: 1px solid #2b3a55; padding: 8px;
 }
 QProgressBar {
-    border: 1px solid #d1d5db; border-radius: 8px; background: white;
-    text-align: center; min-height: 18px;
+    border: 1px solid #334155; border-radius: 8px; background: #0f1b33;
+    text-align: center; min-height: 18px; color: #e2e8f0;
 }
-QProgressBar::chunk { background: #2563eb; border-radius: 7px; }
+QProgressBar::chunk { background: #3b82f6; border-radius: 7px; }
+QScrollBar:vertical { background: #0f1b33; width: 12px; border: none; }
+QScrollBar::handle:vertical { background: #334155; border-radius: 6px; min-height: 30px; }
+QScrollBar::handle:vertical:hover { background: #475569; }
+QMessageBox { background: #16213a; }
 """
 
 
