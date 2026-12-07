@@ -37,6 +37,28 @@ def _make_segments(boundaries: list[float], duration: float) -> list[Segment]:
     return segments
 
 
+def segments_from_cut_points(
+    duration: float,
+    cut_points: list[float],
+    min_track_length: float = 30.0,
+) -> list[Segment]:
+    """Potong di titik-titik yang diberikan (lembah volume, dll).
+
+    Titik yang terlalu dekat dengan potongan sebelumnya, atau yang akan
+    menghasilkan lagu lebih pendek dari min_track_length, dilewati.
+    """
+    boundaries: list[float] = []
+    last_cut = 0.0
+    for cut in sorted(cut_points):
+        if cut - last_cut < min_track_length:
+            continue
+        if duration - cut < min_track_length:
+            continue
+        boundaries.append(cut)
+        last_cut = cut
+    return _make_segments(boundaries, duration)
+
+
 def segments_from_silences(
     duration: float,
     silences: list[tuple[float, float]],
@@ -49,17 +71,9 @@ def segments_from_silences(
     lagu terpecah jadi potongan kecil karena ada jeda di tengah lagu.
     """
     # Titik potong = tengah jeda
-    candidates = [(s + e) / 2 for s, e in silences]
-    boundaries: list[float] = []
-    last_cut = 0.0
-    for cut in candidates:
-        if cut - last_cut < min_track_length:
-            continue
-        if duration - cut < min_track_length:
-            continue
-        boundaries.append(cut)
-        last_cut = cut
-    return _make_segments(boundaries, duration)
+    return segments_from_cut_points(
+        duration, [(s + e) / 2 for s, e in silences], min_track_length
+    )
 
 
 def segments_from_timestamps(
