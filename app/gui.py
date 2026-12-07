@@ -26,6 +26,7 @@ from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
+    QDialog,
     QFileDialog,
     QFrame,
     QGridLayout,
@@ -35,7 +36,6 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMainWindow,
-    QMessageBox,
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
@@ -163,6 +163,133 @@ class ExportWorker(QThread):
             self.failed.emit(str(exc))
 
 
+class ModernDialog(QDialog):
+    """Dialog notifikasi modern, menggantikan QMessageBox bawaan Windows.
+
+    QMessageBox itu dialog standar Windows, tampilannya tidak ikut
+    stylesheet aplikasi, makanya kelihatan jadul. Dialog ini dibuat
+    sendiri dengan PySide6: tanpa frame Windows, kartu gelap membulat,
+    ikon lingkaran warna, tombol gradasi teal-ungu. Bisa digeser dengan
+    cara menarik bagian atasnya.
+    """
+
+    KINDS = {
+        "success": ("✓", "#2dd4bf"),
+        "warning": ("!", "#f59e0b"),
+        "error": ("✕", "#ef4444"),
+        "info": ("i", "#22d3ee"),
+    }
+
+    def __init__(self, parent, kind, title, message, secondary_text=None):
+        super().__init__(parent)
+        self.kind = kind
+        self.secondary_text = secondary_text
+        self.secondary_clicked = False
+        self._drag_pos = None
+        symbol, color = self.KINDS.get(kind, self.KINDS["info"])
+        self.setWindowFlags(Qt.FramelessWindowHint | Qt.Dialog)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setModal(True)
+        self.setFixedWidth(440)
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(10, 10, 10, 10)
+        card = QFrame()
+        card.setObjectName("dialogCard")
+        card.setStyleSheet(
+            "QFrame#dialogCard { background: #171a21; border: 1px solid #2e3442;"
+            " border-radius: 16px; }"
+            "QLabel#dialogTitle { font-size: 14pt; font-weight: 700; color: #ffffff; }"
+            "QLabel#dialogMsg { color: #aab2c0; font-size: 10pt; }"
+            "QPushButton#dialogClose { background: transparent; border: none;"
+            " color: #8b93a5; font-size: 14pt; min-height: 24px; padding: 0 8px; }"
+            "QPushButton#dialogClose:hover { color: #ffffff; }"
+            "QPushButton#primary { background: qlineargradient(x1:0, y1:0, x2:1, y2:0,"
+            " stop:0 #0d9488, stop:1 #6366f1); border: 1px solid #0d9488;"
+            " color: white; font-weight: 700; min-height: 40px; border-radius: 8px;"
+            " padding: 8px 16px; }"
+            "QPushButton#secondary { background: #1c2029; border: 1px solid #2e3442;"
+            " border-radius: 8px; padding: 8px 16px; min-height: 40px; color: #67e8f9; }"
+        )
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(24, 16, 24, 24)
+        layout.setSpacing(12)
+
+        close_row = QHBoxLayout()
+        close_row.addStretch()
+        btn_close = QPushButton("✕")
+        btn_close.setObjectName("dialogClose")
+        btn_close.clicked.connect(self.reject)
+        close_row.addWidget(btn_close)
+        layout.addLayout(close_row)
+
+        icon = QLabel(symbol)
+        icon.setAlignment(Qt.AlignCenter)
+        icon.setFixedSize(64, 64)
+        icon.setStyleSheet(
+            f"background: {color}; color: #0e1015; font-size: 28pt; font-weight: 700;"
+            " border-radius: 32px;"
+        )
+        icon_wrap = QHBoxLayout()
+        icon_wrap.addStretch()
+        icon_wrap.addWidget(icon)
+        icon_wrap.addStretch()
+        layout.addLayout(icon_wrap)
+
+        title_label = QLabel(title)
+        title_label.setObjectName("dialogTitle")
+        title_label.setAlignment(Qt.AlignCenter)
+        layout.addWidget(title_label)
+
+        msg_label = QLabel(message)
+        msg_label.setObjectName("dialogMsg")
+        msg_label.setAlignment(Qt.AlignCenter)
+        msg_label.setWordWrap(True)
+        layout.addWidget(msg_label)
+
+        layout.addSpacing(6)
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(10)
+        if secondary_text:
+            btn_secondary = QPushButton(secondary_text)
+            btn_secondary.setObjectName("secondary")
+            btn_secondary.clicked.connect(self._on_secondary)
+            btn_row.addWidget(btn_secondary, stretch=1)
+        btn_ok = QPushButton("OK")
+        btn_ok.setObjectName("primary")
+        btn_ok.setDefault(True)
+        btn_ok.clicked.connect(self.accept)
+        btn_row.addWidget(btn_ok, stretch=1)
+        layout.addLayout(btn_row)
+
+        outer.addWidget(card)
+
+    def _on_secondary(self):
+        self.secondary_clicked = True
+        self.accept()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self._drag_pos = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self._drag_pos is not None and event.buttons() & Qt.LeftButton:
+            self.move(event.globalPosition().toPoint() - self._drag_pos)
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        self._drag_pos = None
+        super().mouseReleaseEvent(event)
+
+
+def show_dialog(parent, kind, title, message, secondary_text=None):
+    """Tampilkan ModernDialog, kembalikan True kalau tombol kedua diklik."""
+    dialog = ModernDialog(parent, kind, title, message, secondary_text)
+    dialog.exec()
+    return dialog.secondary_clicked
+
+
 def _combo(items, current=None, width=None):
     box = QComboBox()
     box.setFixedHeight(38)
@@ -269,8 +396,8 @@ class MainWindow(QMainWindow):
             self._log(f"ffmpeg OK: {msg}")
         else:
             self._log(f"PERINGATAN: {msg}")
-            QMessageBox.warning(
-                self, "ffmpeg tidak ditemukan",
+            self._show_dialog(
+                "warning", "ffmpeg tidak ditemukan",
                 "ffmpeg tidak ditemukan di komputer ini.\n\n"
                 "Aplikasi butuh ffmpeg untuk memotong audio. "
                 "Install ffmpeg dulu, atau letakkan ffmpeg.exe di folder ffmpeg/bin/.",
@@ -618,16 +745,16 @@ class MainWindow(QMainWindow):
 
     def _go_next(self):
         if self.current_page == 0 and not self.input_path:
-            QMessageBox.warning(self, "Belum ada file", "Pilih file mix dulu di halaman 1.")
+            self._show_dialog("warning", "Belum ada file", "Pilih file mix dulu di halaman 1.")
             return
         if self.current_page == 1 and not self.segments:
-            QMessageBox.warning(
-                self, "Belum ada potongan",
+            self._show_dialog(
+                "warning", "Belum ada potongan",
                 "Klik 'Deteksi Potongan' dulu di halaman 2, baru lanjut.",
             )
             return
         if self.current_page == 2 and not self.output_edit.text().strip():
-            QMessageBox.warning(self, "Folder output kosong", "Pilih folder output dulu.")
+            self._show_dialog("warning", "Folder output kosong", "Pilih folder output dulu.")
             return
         if self.current_page < 3:
             self._go_to_page(self.current_page + 1)
@@ -659,6 +786,9 @@ class MainWindow(QMainWindow):
             self.set_input_file(Path(urls[0].toLocalFile()))
 
     # ---------- helpers ----------
+    def _show_dialog(self, kind, title, message, secondary_text=None):
+        return show_dialog(self, kind, title, message, secondary_text)
+
     def _log(self, text: str):
         self.log.append(text)
 
@@ -694,7 +824,7 @@ class MainWindow(QMainWindow):
 
     def set_input_file(self, path: Path):
         if not path.exists():
-            QMessageBox.warning(self, "File tidak ada", str(path))
+            self._show_dialog("warning", "File tidak ada", str(path))
             return
         self.input_path = path
         self.segments = []
@@ -706,11 +836,11 @@ class MainWindow(QMainWindow):
             self._update_meta()
             self._log(f"Dibuka: {path} ({format_time(self.duration)})")
         except Exception as exc:  # noqa: BLE001
-            QMessageBox.warning(self, "Gagal membaca file", str(exc))
+            self._show_dialog("warning", "Gagal membaca file", str(exc))
 
     def detect_segments(self):
         if not self.input_path:
-            QMessageBox.warning(self, "Belum ada file", "Pilih file mix dulu di halaman 1.")
+            self._show_dialog("warning", "Belum ada file", "Pilih file mix dulu di halaman 1.")
             return
         mode = self.mode_combo.currentIndex()
         self.detect_status.setText("Mendeteksi... (file 2 jam butuh waktu sebentar)")
@@ -731,7 +861,7 @@ class MainWindow(QMainWindow):
             elif mode == 1:
                 timestamps = parse_timestamp_list(self.timestamp_edit.toPlainText())
                 if len(timestamps) < 1:
-                    QMessageBox.warning(self, "Timestamp kosong", "Isi minimal 1 waktu.")
+                    self._show_dialog("warning", "Timestamp kosong", "Isi minimal 1 waktu.")
                     return
                 self.segments = segments_from_timestamps(self.duration, timestamps)
             elif mode == 2:
@@ -742,7 +872,7 @@ class MainWindow(QMainWindow):
                 )
         except Exception as exc:  # noqa: BLE001
             self.detect_status.setText(f"Gagal deteksi: {exc}")
-            QMessageBox.warning(self, "Gagal deteksi", str(exc))
+            self._show_dialog("warning", "Gagal deteksi", str(exc))
             return
 
         self._fill_table()
@@ -778,20 +908,20 @@ class MainWindow(QMainWindow):
 
     def export_segments(self):
         if not self.input_path:
-            QMessageBox.warning(self, "Belum ada file", "Pilih file mix dulu.")
+            self._show_dialog("warning", "Belum ada file", "Pilih file mix dulu.")
             return
         if self.table.rowCount() == 0:
-            QMessageBox.warning(self, "Belum ada potongan", "Klik 'Deteksi Potongan' dulu di halaman 2.")
+            self._show_dialog("warning", "Belum ada potongan", "Klik 'Deteksi Potongan' dulu di halaman 2.")
             return
         try:
             segments = self._read_table_segments()
         except Exception as exc:  # noqa: BLE001
-            QMessageBox.warning(self, "Waktu tidak valid", str(exc))
+            self._show_dialog("warning", "Waktu tidak valid", str(exc))
             return
 
         output_dir = self.output_edit.text().strip()
         if not output_dir:
-            QMessageBox.warning(self, "Folder output kosong", "Pilih folder output.")
+            self._show_dialog("warning", "Folder output kosong", "Pilih folder output.")
             return
 
         self._go_to_page(3)
@@ -830,10 +960,12 @@ class MainWindow(QMainWindow):
         self.btn_open_folder.setEnabled(True)
         self.btn_start_export.setEnabled(True)
         self._log(f"Selesai! {len(results)} file berhasil dibuat.")
-        QMessageBox.information(
-            self, "Selesai",
+        if self._show_dialog(
+            "success", "Selesai",
             f"Berhasil export {len(results)} lagu ke:\n{self.output_edit.text()}",
-        )
+            secondary_text="Buka Folder",
+        ):
+            self._open_output_folder()
 
     def _on_export_failed(self, msg):
         self._spin_timer.stop()
@@ -842,7 +974,7 @@ class MainWindow(QMainWindow):
         self.current_file_label.setText(msg)
         self.btn_start_export.setEnabled(True)
         self._log(f"Gagal: {msg}")
-        QMessageBox.warning(self, "Export gagal", msg)
+        self._show_dialog("error", "Export gagal", msg)
 
 
 def main():
