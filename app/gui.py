@@ -52,6 +52,7 @@ from .ffmpeg_utils import (
     detect_silences,
     format_time,
     get_audio_info,
+    no_window_kwargs,
     parse_timestamp_list,
 )
 from .splitter import (
@@ -345,6 +346,8 @@ class MainWindow(QMainWindow):
         self.audio_info: dict = {}
         self.segments: list[Segment] = []
         self.worker: ExportWorker | None = None
+        self.preview_process = None
+        self._preview_stop_timer = None
         self.exported_results: list[str] = []
         self.current_page = 0
         self._spin_timer = QTimer(self)
@@ -686,40 +689,47 @@ class MainWindow(QMainWindow):
 
     # ---------- Halaman 3: Lokasi Simpan ----------
     def _build_page3(self):
+        # 2 kolom saja, supaya tidak penuh teks: kiri lokasi + format +
+        # ringkasan + preview nama file, kanan pilih lagu + play preview.
         page = QWidget()
-        layout = QVBoxLayout(page)
+        layout = QHBoxLayout(page)
         layout.setSpacing(14)
+
+        left = QWidget()
+        left.setFixedWidth(420)
+        left_layout = QVBoxLayout(left)
+        left_layout.setContentsMargins(0, 0, 0, 0)
+        left_layout.setSpacing(12)
 
         box = QGroupBox("Lokasi penyimpanan")
         box_layout = QVBoxLayout(box)
         box_layout.setSpacing(12)
+        box_layout.addWidget(QLabel("Folder output:"))
         out_row = QHBoxLayout()
-        out_row.addWidget(QLabel("Folder output:"))
         self.output_edit = QLineEdit(str(Path.home() / "Music" / "AudioSplitter"))
         out_row.addWidget(self.output_edit, stretch=1)
         btn_out = QPushButton("Pilih...")
-        btn_out.setFixedWidth(100)
+        btn_out.setFixedWidth(90)
         btn_out.clicked.connect(self.pick_output_dir)
         out_row.addWidget(btn_out)
         box_layout.addLayout(out_row)
 
         fmt_row = QHBoxLayout()
-        fmt_row.setSpacing(16)
+        fmt_row.setSpacing(12)
         fmt_row.addWidget(QLabel("Format:"))
         self.format_combo = QComboBox()
-        self.format_combo.setFixedWidth(130)
+        self.format_combo.setFixedWidth(110)
         self.format_combo.addItems(["mp3", "wav", "flac", "m4a"])
         fmt_row.addWidget(self.format_combo)
         fmt_row.addWidget(QLabel("Kualitas MP3:"))
         self.bitrate_combo = _combo(
             [("128 kbps", "128k"), ("192 kbps", "192k"), ("320 kbps", "320k")],
-            current="192k", width=130)
+            current="192k", width=110)
         fmt_row.addWidget(self.bitrate_combo)
         fmt_row.addStretch()
         box_layout.addLayout(fmt_row)
-        layout.addWidget(box)
+        left_layout.addWidget(box)
 
-        # Ringkasan dalam kartu highlight, bukan teks polos di atas latar.
         summary_card = QFrame()
         summary_card.setObjectName("summaryCard")
         summary_layout = QVBoxLayout(summary_card)
@@ -728,15 +738,21 @@ class MainWindow(QMainWindow):
         self.summary_label.setWordWrap(True)
         self.summary_label.setStyleSheet("font-weight: 700; color: #f8fafc;")
         summary_layout.addWidget(self.summary_label)
-        layout.addWidget(summary_card)
+        left_layout.addWidget(summary_card)
 
-        # Pilih lagu yang mau disimpan: centang = ikut di-export, dan
-        # lagu yang tidak diinginkan bisa dihapus dari daftar.
+        preview_box = QGroupBox("Preview nama file hasil")
+        preview_layout = QVBoxLayout(preview_box)
+        self.preview_label = QLabel("-")
+        self.preview_label.setWordWrap(True)
+        self.preview_label.setStyleSheet('font-family: "Consolas", monospace; color: #a5f3fc;')
+        preview_layout.addWidget(self.preview_label)
+        left_layout.addWidget(preview_box, stretch=1)
+        layout.addWidget(left)
+
         pick_box = QGroupBox("Pilih lagu yang mau disimpan")
         pick_layout = QVBoxLayout(pick_box)
-        pick_hint = QLabel("Centang lagu yang mau disimpan. Pilih baris lalu klik Hapus untuk membuang lagu yang tidak diinginkan.")
+        pick_hint = QLabel("Centang lagu yang mau disimpan.")
         pick_hint.setObjectName("muted")
-        pick_hint.setWordWrap(True)
         pick_layout.addWidget(pick_hint)
         self.save_table = QTableWidget(0, 5)
         self.save_table.setHorizontalHeaderLabels(["Simpan", "No", "Nama", "Mulai", "Durasi"])
@@ -757,6 +773,7 @@ class MainWindow(QMainWindow):
         self.save_table.setColumnWidth(3, 110)
         self.save_table.setColumnWidth(4, 110)
         self.save_table.itemChanged.connect(self._on_save_table_changed)
+        self.save_table.doubleClicked.connect(lambda _: self._play_selected_preview())
         pick_layout.addWidget(self.save_table, stretch=1)
         pick_btns = QHBoxLayout()
         btn_select_all = QPushButton("Pilih Semua")
@@ -770,15 +787,21 @@ class MainWindow(QMainWindow):
         pick_btns.addStretch()
         pick_btns.addWidget(self.btn_delete_save)
         pick_layout.addLayout(pick_btns)
+        # Preview audio: putar 15 detik dari awal lagu yang dipilih.
+        play_row = QHBoxLayout()
+        self.btn_play_preview = QPushButton("▶  Putar yang dipilih")
+        self.btn_play_preview.setObjectName("primary")
+        self.btn_play_preview.clicked.connect(self._play_selected_preview)
+        self.btn_stop_preview = QPushButton("■  Berhenti")
+        self.btn_stop_preview.clicked.connect(self._stop_preview)
+        play_row.addWidget(self.btn_play_preview)
+        play_row.addWidget(self.btn_stop_preview)
+        pick_layout.addLayout(play_row)
+        self.preview_status = QLabel("Pilih lagu, lalu klik Putar untuk dengar 15 detik pertama.")
+        self.preview_status.setObjectName("muted")
+        self.preview_status.setWordWrap(True)
+        pick_layout.addWidget(self.preview_status)
         layout.addWidget(pick_box, stretch=1)
-
-        preview_box = QGroupBox("Preview nama file hasil")
-        preview_layout = QVBoxLayout(preview_box)
-        self.preview_label = QLabel("-")
-        self.preview_label.setWordWrap(True)
-        self.preview_label.setStyleSheet('font-family: "Consolas", monospace; color: #a5f3fc;')
-        preview_layout.addWidget(self.preview_label)
-        layout.addWidget(preview_box)
         return page
 
     def _refresh_page3(self):
@@ -819,6 +842,62 @@ class MainWindow(QMainWindow):
             self.save_table.setItem(i, 3, QTableWidgetItem(format_time(seg.start)))
             self.save_table.setItem(i, 4, QTableWidgetItem(format_time(seg.duration)))
         self.save_table.blockSignals(False)
+
+    def _play_selected_preview(self):
+        """Putar 15 detik pertama lagu yang dipilih di tabel halaman 3."""
+        from .ffmpeg_utils import build_preview_command, find_ffplay
+
+        row = self.save_table.currentRow()
+        if row < 0 or not self.segments:
+            self._show_dialog("warning", "Belum ada lagu dipilih", "Klik dulu baris lagu yang mau didengar.")
+            return
+        try:
+            segs = self._read_table_segments()
+            seg = segs[row]
+        except Exception as exc:  # noqa: BLE001
+            self._show_dialog("warning", "Tidak bisa diputar", str(exc))
+            return
+        try:
+            ffplay = find_ffplay()
+        except FileNotFoundError as exc:
+            self._show_dialog("warning", "ffplay tidak ditemukan", str(exc))
+            return
+        self._stop_preview()
+        seconds = min(15.0, seg.duration)
+        cmd = build_preview_command(ffplay, self.input_path, seg.start, seconds)
+        try:
+            import subprocess
+
+            self.preview_process = subprocess.Popen(
+                cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                **no_window_kwargs(),
+            )
+        except Exception as exc:  # noqa: BLE001
+            self._show_dialog("warning", "Tidak bisa diputar", str(exc))
+            return
+        self.preview_status.setText(f"▶ Memutar: {seg.display_name()}  ({int(seconds)} detik)")
+        self._preview_stop_timer = QTimer(self)
+        self._preview_stop_timer.setSingleShot(True)
+        self._preview_stop_timer.timeout.connect(self._stop_preview)
+        self._preview_stop_timer.start(int(seconds * 1000))
+
+    def _stop_preview(self):
+        proc = getattr(self, "preview_process", None)
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=2)
+            except Exception:  # noqa: BLE001
+                try:
+                    proc.kill()
+                except Exception:  # noqa: BLE001
+                    pass
+        self.preview_process = None
+        timer = getattr(self, "_preview_stop_timer", None)
+        if timer is not None:
+            timer.stop()
+        if hasattr(self, "preview_status"):
+            self.preview_status.setText("Pilih lagu, lalu klik Putar untuk dengar 15 detik pertama.")
 
     def _get_export_segments(self) -> list[Segment]:
         """Hanya lagu yang dicentang di halaman 3 yang ikut di-export."""
@@ -944,6 +1023,8 @@ class MainWindow(QMainWindow):
     # ---------- Navigasi wizard ----------
     def _go_to_page(self, index):
         self.current_page = index
+        if hasattr(self, "_stop_preview"):
+            self._stop_preview()
         self.stack.setCurrentIndex(index)
         for i, lab in enumerate(self.step_labels):
             if i < index:
