@@ -219,6 +219,95 @@ class DownloadWorker(QThread):
             self.failed.emit(str(exc))
 
 
+class YouTubeDialog(QDialog):
+    """Overlay untuk masukkan link YouTube: tempel link, download MP3,
+    selesai langsung masuk ke wizard. Download jalan di thread sendiri."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.downloaded_path: str | None = None
+        self.worker: DownloadWorker | None = None
+        self.setWindowTitle("Download dari YouTube")
+        self.setMinimumWidth(520)
+        layout = QVBoxLayout(self)
+        layout.setSpacing(12)
+        hint = QLabel("Tempel link video YouTube, nanti di-download jadi MP3 lalu langsung masuk ke wizard.")
+        hint.setObjectName("muted")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        self.url_edit = QLineEdit()
+        self.url_edit.setPlaceholderText("https://www.youtube.com/watch?v=...")
+        layout.addWidget(self.url_edit)
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 100)
+        self.progress.setValue(0)
+        self.progress.setVisible(False)
+        layout.addWidget(self.progress)
+        self.status = QLabel("")
+        self.status.setObjectName("muted")
+        self.status.setWordWrap(True)
+        layout.addWidget(self.status)
+        btns = QHBoxLayout()
+        self.btn_download = QPushButton("Download MP3")
+        self.btn_download.setObjectName("primary")
+        self.btn_download.clicked.connect(self._start_download)
+        btn_cancel = QPushButton("Batal")
+        btn_cancel.clicked.connect(self.reject)
+        btns.addStretch()
+        btns.addWidget(btn_cancel)
+        btns.addWidget(self.btn_download)
+        layout.addLayout(btns)
+
+    def _start_download(self):
+        from .youtube import is_youtube_url
+
+        url = self.url_edit.text().strip()
+        if not url:
+            show_dialog(self, "warning", "Link kosong", "Tempel dulu link video YouTube-nya.")
+            return
+        if not is_youtube_url(url):
+            show_dialog(
+                self, "warning", "Link bukan video YouTube",
+                "Link harus link video YouTube, contoh:\nhttps://www.youtube.com/watch?v=...",
+            )
+            return
+        self.btn_download.setEnabled(False)
+        self.progress.setVisible(True)
+        self.progress.setValue(0)
+        self.status.setText("Mulai download...")
+        out_dir = str(Path.home() / "Music" / "AudioSplitter" / "Downloads")
+        self.worker = DownloadWorker(url, out_dir, self)
+        self.worker.progress.connect(self._on_progress)
+        self.worker.finished.connect(self._on_finished)
+        self.worker.failed.connect(self._on_failed)
+        self.worker.start()
+
+    def _on_progress(self, pct: int, status: str):
+        self.progress.setValue(pct)
+        self.status.setText(status)
+
+    def _on_finished(self, path: str):
+        self.downloaded_path = path
+        self.accept()
+
+    def _on_failed(self, message: str):
+        self.btn_download.setEnabled(True)
+        self.progress.setVisible(False)
+        self.status.setText("Download gagal.")
+        show_dialog(
+            self, "warning", "Download gagal",
+            "Tidak bisa download video ini.\n"
+            "Coba link lain, atau download manual lalu pilih dari PC.\n\n"
+            f"Detail: {message[:300]}",
+        )
+
+    def closeEvent(self, event):
+        if self.worker is not None and self.worker.isRunning():
+            self.worker.terminate()
+            self.worker.wait(2000)
+        super().closeEvent(event)
+
+
 class ModernDialog(QDialog):
     """Dialog notifikasi modern, menggantikan QMessageBox bawaan Windows.
 
@@ -537,13 +626,17 @@ class MainWindow(QMainWindow):
 
     # ---------- Halaman 1: Pilih Lagu ----------
     def _build_page1(self):
+        # Drop zone lebar penuh seperti semula, dengan 2 tombol di dalamnya:
+        # kiri ambil file lokal, kanan download dari YouTube (buka overlay
+        # untuk masukkan link). Sebelumnya sempat dibuat 2 kolom, tapi
+        # drop zone lebar penuh ini yang paling enak dilihat.
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setSpacing(14)
 
         drop = QFrame()
         drop.setObjectName("dropZone")
-        drop.setMinimumHeight(150)
+        drop.setMinimumHeight(200)
         drop_layout = QVBoxLayout(drop)
         drop_layout.setContentsMargins(20, 20, 20, 20)
         drop_hint = QLabel("Seret file mix ke sini")
@@ -552,42 +645,21 @@ class MainWindow(QMainWindow):
         drop_sub = QLabel("MP3, WAV, FLAC, M4A, OGG  •  contoh: mix 2 jam berisi 20 lagu")
         drop_sub.setObjectName("muted")
         drop_sub.setAlignment(Qt.AlignCenter)
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(12)
         btn_file = QPushButton("Pilih File Mix...")
         btn_file.setObjectName("primary")
         btn_file.setFixedWidth(200)
         btn_file.clicked.connect(self.pick_file)
+        btn_row.addWidget(btn_file)
+        btn_yt = QPushButton("Download dari YouTube...")
+        btn_yt.setFixedWidth(220)
+        btn_yt.clicked.connect(self._open_yt_dialog)
+        btn_row.addWidget(btn_yt)
         drop_layout.addWidget(drop_hint)
         drop_layout.addWidget(drop_sub)
-        drop_layout.addWidget(btn_file, alignment=Qt.AlignCenter)
+        drop_layout.addLayout(btn_row, alignment=Qt.AlignCenter)
         layout.addWidget(drop)
-
-        # Pilihan kedua: download MP3 dari YouTube pakai link video.
-        yt_box = QGroupBox("Dari YouTube")
-        yt_layout = QVBoxLayout(yt_box)
-        yt_hint = QLabel("Tempel link video YouTube, nanti di-download jadi MP3 lalu langsung masuk ke wizard.")
-        yt_hint.setObjectName("muted")
-        yt_hint.setWordWrap(True)
-        yt_layout.addWidget(yt_hint)
-        yt_row = QHBoxLayout()
-        self.yt_url_edit = QLineEdit()
-        self.yt_url_edit.setPlaceholderText("https://www.youtube.com/watch?v=...")
-        yt_row.addWidget(self.yt_url_edit, stretch=1)
-        self.btn_yt_download = QPushButton("Download MP3")
-        self.btn_yt_download.setObjectName("primary")
-        self.btn_yt_download.setFixedWidth(160)
-        self.btn_yt_download.clicked.connect(self._start_yt_download)
-        yt_row.addWidget(self.btn_yt_download)
-        yt_layout.addLayout(yt_row)
-        self.yt_progress = QProgressBar()
-        self.yt_progress.setRange(0, 100)
-        self.yt_progress.setValue(0)
-        self.yt_progress.setVisible(False)
-        yt_layout.addWidget(self.yt_progress)
-        self.yt_status = QLabel("")
-        self.yt_status.setObjectName("muted")
-        self.yt_status.setWordWrap(True)
-        yt_layout.addWidget(self.yt_status)
-        layout.addWidget(yt_box)
 
         # Kartu metadata
         self.meta_box = QGroupBox("Info lagu")
@@ -1291,52 +1363,11 @@ class MainWindow(QMainWindow):
         if path:
             self.set_input_file(Path(path))
 
-    def _start_yt_download(self):
-        from .youtube import is_youtube_url
-
-        url = self.yt_url_edit.text().strip()
-        if not url:
-            self._show_dialog("warning", "Link kosong", "Tempel dulu link video YouTube-nya.")
-            return
-        if not is_youtube_url(url):
-            self._show_dialog(
-                "warning", "Link bukan video YouTube",
-                "Link harus link video YouTube, contoh:\nhttps://www.youtube.com/watch?v=...",
-            )
-            return
-        self.btn_yt_download.setEnabled(False)
-        self.yt_progress.setVisible(True)
-        self.yt_progress.setValue(0)
-        self.yt_status.setText("Mulai download...")
-        out_dir = str(Path.home() / "Music" / "AudioSplitter" / "Downloads")
-        self.yt_worker = DownloadWorker(url, out_dir, self)
-        self.yt_worker.progress.connect(self._on_yt_progress)
-        self.yt_worker.finished.connect(self._on_yt_finished)
-        self.yt_worker.failed.connect(self._on_yt_failed)
-        self.yt_worker.start()
-
-    def _on_yt_progress(self, pct: int, status: str):
-        self.yt_progress.setValue(pct)
-        self.yt_status.setText(status)
-
-    def _on_yt_finished(self, path: str):
-        self.btn_yt_download.setEnabled(True)
-        self.yt_progress.setVisible(False)
-        self.yt_status.setText(f"Selesai: {Path(path).name}")
-        self._log(f"Download YouTube selesai: {path}")
-        self.set_input_file(Path(path))
-
-    def _on_yt_failed(self, message: str):
-        self.btn_yt_download.setEnabled(True)
-        self.yt_progress.setVisible(False)
-        self.yt_status.setText("Download gagal.")
-        self._log(f"Download YouTube gagal: {message}")
-        self._show_dialog(
-            "warning", "Download gagal",
-            "Tidak bisa download video ini.\n"
-            "Coba link lain, atau download manual lalu pilih dari PC.\n\n"
-            f"Detail: {message[:300]}",
-        )
+    def _open_yt_dialog(self):
+        dlg = YouTubeDialog(self)
+        if dlg.exec() == QDialog.Accepted and dlg.downloaded_path:
+            self._log(f"Download YouTube selesai: {dlg.downloaded_path}")
+            self.set_input_file(Path(dlg.downloaded_path))
 
     def pick_output_dir(self):
         path = QFileDialog.getExistingDirectory(self, "Pilih folder output")
