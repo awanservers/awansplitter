@@ -63,16 +63,45 @@ def check_ffmpeg_available() -> tuple[bool, str]:
 
 def get_duration(path: str | Path) -> float:
     """Durasi file audio dalam detik, via ffprobe."""
+    return get_audio_info(path)["duration"]
+
+
+def get_audio_info(path: str | Path) -> dict:
+    """Metadata file audio via ffprobe, untuk halaman 1 wizard.
+
+    Returns dict dengan kunci: duration, format_name, codec, bitrate_kbps,
+    sample_rate_hz, channels, title, artist, album (judul/artis/album bisa
+    kosong kalau file tidak punya tag metadata).
+    """
     ffprobe = find_ffprobe()
     cmd = [
         ffprobe, "-v", "quiet", "-print_format", "json",
-        "-show_format", str(path),
+        "-show_format", "-show_streams", str(path),
     ]
     result = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
     if result.returncode != 0:
         raise RuntimeError(f"ffprobe gagal membaca file: {result.stderr.strip()}")
     data = json.loads(result.stdout)
-    return float(data["format"]["duration"])
+    fmt = data.get("format", {})
+    tags = fmt.get("tags", {}) or {}
+    # Normalisasi kunci tag: ffprobe bisa pakai "title" atau "TITLE".
+    lower_tags = {str(k).lower(): v for k, v in tags.items()}
+    stream = next(
+        (s for s in data.get("streams", []) if s.get("codec_type") == "audio"),
+        data.get("streams", [{}])[0] if data.get("streams") else {},
+    )
+    bitrate = fmt.get("bit_rate")
+    return {
+        "duration": float(fmt.get("duration", 0) or 0),
+        "format_name": fmt.get("format_name", "-"),
+        "codec": stream.get("codec_name", "-"),
+        "bitrate_kbps": int(int(bitrate) // 1000) if bitrate else 0,
+        "sample_rate_hz": int(stream.get("sample_rate", 0) or 0),
+        "channels": int(stream.get("channels", 0) or 0),
+        "title": lower_tags.get("title", ""),
+        "artist": lower_tags.get("artist", ""),
+        "album": lower_tags.get("album", ""),
+    }
 
 
 _SILENCE_START = re.compile(r"silence_start:\s*([0-9.]+)")
