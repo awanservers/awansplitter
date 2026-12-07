@@ -5,7 +5,13 @@ import subprocess
 
 import pytest
 
-from app.ffmpeg_utils import format_time, get_audio_info, parse_timestamp, parse_timestamp_list
+from app.ffmpeg_utils import (
+    build_preview_command,
+    format_time,
+    get_audio_info,
+    parse_timestamp,
+    parse_timestamp_list,
+)
 from app.splitter import segments_equal, segments_from_silences, segments_from_timestamps
 
 
@@ -85,3 +91,12 @@ def test_detect_silences_integration(tmp_path):
     silences = detect_silences(out, noise_db=-35, min_duration=1.0)
     assert len(silences) == 1
     assert silences[0][0] == pytest.approx(3.0, abs=0.2)
+
+
+def test_build_preview_command():
+    cmd = build_preview_command("ffplay", "/tmp/mix.mp3", 225.0, 15.0)
+    assert cmd[0] == "ffplay"
+    assert "-nodisp" in cmd and "-autoexit" in cmd
+    assert cmd[cmd.index("-ss") + 1] == "225.000"
+    assert cmd[cmd.index("-t") + 1] == "15.000"
+    assert cmd[-1] == "/tmp/mix.mp3"
