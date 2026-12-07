@@ -1106,6 +1106,57 @@ class MainWindow(QMainWindow):
             self._refresh_page3()
             self._log("Dihapus 1 lagu dari daftar.")
 
+    def _ask_resplit_settings(self, seg):
+        """Dialog pengaturan pecah ulang: min. durasi lagu + sensitivitas.
+
+        Default sengaja lebih ketat dari deteksi halaman 2 (min. lagu
+        2 menit, hanya lembah yang jelas 5 dB). Dengan setting halaman 2
+        (30 detik, 3 dB) setiap intro/breakdown di dalam satu lagu ikut
+        jadi potongan, hasilnya serpihan 30-60 detik, bukan lagu utuh.
+        Kembalikan (min_track, prominence) atau None kalau dibatalkan.
+        """
+        dlg = QDialog(self)
+        dlg.setWindowTitle(f"Pecah lagi '{seg.label}'")
+        dlg.setMinimumWidth(380)
+        layout = QVBoxLayout(dlg)
+        layout.addWidget(QLabel(
+            f"{seg.label}  •  {format_time(seg.duration)}\n"
+            "Deteksi lembah volume hanya di bagian lagu ini."
+        ))
+        layout.addWidget(QLabel("Min. durasi lagu"))
+        min_combo = _combo(
+            [("1 menit", 60), ("2 menit", 120), ("3 menit", 180),
+             ("5 menit", 300)],
+            current=120)
+        layout.addWidget(min_combo)
+        layout.addWidget(QLabel("Sensitivitas"))
+        sens_combo = _combo(
+            [("Sensitif (2 dB) - banyak potongan", 2.0),
+             ("Sedang (3 dB)", 3.0),
+             ("Ketat (5 dB) - hanya lembah yang jelas", 5.0)],
+            current=5.0)
+        layout.addWidget(sens_combo)
+        hint = QLabel(
+            "Min. durasi lebih panjang + sensitivitas ketat = potongan "
+            "lebih sedikit tapi lebih akurat (lagu utuh, bukan serpihan).")
+        hint.setObjectName("muted")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        btns = QHBoxLayout()
+        btn_ok = QPushButton("Pecah")
+        btn_ok.setObjectName("primary")
+        btn_ok.clicked.connect(dlg.accept)
+        btn_cancel = QPushButton("Batal")
+        btn_cancel.clicked.connect(dlg.reject)
+        btns.addStretch()
+        btns.addWidget(btn_cancel)
+        btns.addWidget(btn_ok)
+        layout.addLayout(btns)
+        if dlg.exec() != QDialog.Accepted:
+            return None
+        return (float(min_combo.currentData()),
+                float(sens_combo.currentData()))
+
     def _resplit_row(self, row):
         """Pecah ulang satu lagu yang kecurigaan masih berisi beberapa lagu.
 
@@ -1124,7 +1175,11 @@ class MainWindow(QMainWindow):
                 "terlalu pendek untuk dipecah lagi.",
             )
             return
+        settings = self._ask_resplit_settings(seg)
+        if settings is None:
+            return
         self._resplit_row_index = row
+        self._resplit_min_track, self._resplit_prominence = settings
         self._show_process_overlay(f"Memecah '{seg.label}'...")
         QTimer.singleShot(80, self._do_resplit_row)
 
@@ -1134,12 +1189,13 @@ class MainWindow(QMainWindow):
             self._hide_process_overlay()
             return
         seg = self.segments[row]
-        min_track = float(self.valley_track_combo.currentData())
+        min_track = getattr(self, "_resplit_min_track", 120.0)
+        prominence = getattr(self, "_resplit_prominence", 5.0)
         try:
             valleys = detect_volume_valleys(
                 self.input_path,
                 min_track_length=min_track,
-                prominence_db=float(self.valley_combo.currentData()),
+                prominence_db=prominence,
                 start=seg.start,
                 end=seg.end,
             )
@@ -1148,6 +1204,9 @@ class MainWindow(QMainWindow):
             self._show_dialog("warning", "Gagal memecah", str(exc))
             return
         self._hide_process_overlay()
+        # Simpan salinan daftar lama supaya pecahan bisa diurungkan.
+        before = [Segment(s.index, s.start, s.end, name=s.name)
+                  for s in self.segments]
         new_segments = resplit_segment(
             self.segments, row, valleys, min_track_length=min_track,
         )
@@ -1156,8 +1215,8 @@ class MainWindow(QMainWindow):
                 "info", "Tidak ada potongan baru",
                 f"Tidak ditemukan potongan tambahan di '{seg.label}' "
                 f"({format_time(seg.duration)}).\n\n"
-                "Coba sensitivitas Tinggi (2 dB) di halaman 2, atau pecah "
-                "manual pakai mode timestamp.",
+                "Coba min. durasi 1 menit + sensitivitas Sensitif (2 dB), "
+                "atau pecah manual pakai mode timestamp.",
             )
             return
         n_new = len(new_segments) - len(self.segments)
@@ -1165,12 +1224,22 @@ class MainWindow(QMainWindow):
         self._dirty = True
         self._fill_table()
         self._refresh_page3()
-        self._log(f"'{seg.label}' dipecah jadi {n_new + 1} lagu.")
-        self._show_dialog(
+        self._log(
+            f"'{seg.label}' dipecah jadi {n_new + 1} lagu "
+            f"(min. {int(min_track // 60)} mnt, {prominence:g} dB).")
+        undo = self._show_dialog(
             "success", "Berhasil dipecah",
             f"'{seg.label}' ternyata berisi {n_new + 1} lagu.\n"
             f"Total sekarang {len(self.segments)} lagu.",
+            secondary_text="Urungkan pecah",
+            primary_text="OK",
         )
+        if undo:
+            self.segments = before
+            self._dirty = True
+            self._fill_table()
+            self._refresh_page3()
+            self._log("Pecah diurungkan, daftar lagu dikembalikan.")
 
     def _edit_save_name(self, row):
         if not (0 <= row < len(self.segments)):
@@ -1335,6 +1404,11 @@ class MainWindow(QMainWindow):
         self.big_progress.setValue(0)
         left_layout.addWidget(self.big_progress)
 
+        # Persen, bar progress, dan spinner disembunyikan sampai user
+        # menekan "Mulai Export". Sebelum export, halaman ini hanya
+        # menampilkan ringkasan ("Siap export N lagu" + format/folder).
+        self._hide_export_progress_widgets()
+
         self.current_file_label = QLabel("")
         self.current_file_label.setAlignment(Qt.AlignCenter)
         self.current_file_label.setObjectName("muted")
@@ -1397,7 +1471,25 @@ class MainWindow(QMainWindow):
         if index == 3:
             self._refresh_page4_summary()
 
+    def _hide_export_progress_widgets(self):
+        """Sembunyikan persen, bar progress, dan spinner (keadaan idle)."""
+        self.spinner_label.hide()
+        self.percent_label.hide()
+        self.big_progress.hide()
+
+    def _show_export_progress_widgets(self):
+        """Tampilkan persen, bar progress, dan spinner (export berjalan)."""
+        self.spinner_label.show()
+        self.percent_label.show()
+        self.big_progress.show()
+
     def _refresh_page4_summary(self):
+        # Saat idle (belum export / belum ada hasil), persen dan bar
+        # disembunyikan. Kalau export sedang jalan atau sudah selesai,
+        # biarkan tampil (persen berjalan / 100%).
+        export_running = self.worker is not None and self.worker.isRunning()
+        if not export_running and not getattr(self, "exported_results", []):
+            self._hide_export_progress_widgets()
         if not self.segments:
             self.status_big.setText("Belum ada potongan")
             self.current_file_label.setText("Kembali ke halaman 2 dan klik Deteksi Potongan.")
@@ -1446,6 +1538,7 @@ class MainWindow(QMainWindow):
         self.detect_status.setText("Belum dideteksi. Pilih file di halaman 1, lalu klik Deteksi Potongan.")
         self.big_progress.setValue(0)
         self.percent_label.setText("0%")
+        self._hide_export_progress_widgets()
         self.status_big.setText("Siap export")
         self.btn_open_folder.setEnabled(False)
         self.btn_start_export.setEnabled(True)
@@ -1701,6 +1794,7 @@ class MainWindow(QMainWindow):
 
         self._go_to_page(3)
         self.status_big.setText("Mengexport...")
+        self._show_export_progress_widgets()
         self.spinner_label.setText("Memproses")
         self._spin_timer.start(400)
         self.big_progress.setValue(0)
