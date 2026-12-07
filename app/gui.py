@@ -24,6 +24,8 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt, QThread, Signal, QTimer
 from PySide6.QtGui import QFont, QIcon, QPixmap
+
+from . import __version__
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -486,7 +488,7 @@ class MainWindow(QMainWindow):
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("AudioSplitter - Potong Mix Jadi Lagu Satuan")
+        self.setWindowTitle(f"AudioSplitter v{__version__} - Potong Mix Jadi Lagu Satuan")
         self.setWindowIcon(QIcon(str(app_icon_path())))
         # Window bisa diubah ukurannya bebas, dan bisa dikecilkan sampai
         # 720x540. Sebelumnya minimum 920x700, jadi terasa tidak bisa dikecilkan.
@@ -534,7 +536,9 @@ class MainWindow(QMainWindow):
         title = QLabel("AudioSplitter")
         title.setObjectName("title")
         title_box.addWidget(title)
-        subtitle = QLabel("Potong file mix jadi lagu per lagu  •  MP3 / WAV / FLAC / M4A")
+        subtitle = QLabel(
+            f"Potong file mix jadi lagu per lagu  •  MP3 / WAV / FLAC / M4A  •  v{__version__}"
+        )
         subtitle.setObjectName("subtitle")
         title_box.addWidget(subtitle)
         header_layout.addLayout(title_box, stretch=1)
