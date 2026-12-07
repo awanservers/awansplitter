@@ -29,6 +29,55 @@ def is_youtube_url(url: str) -> bool:
     return bool(_YOUTUBE_RE.match(url.strip()))
 
 
+def default_download_dir() -> Path:
+    """Folder tempat MP3 hasil download YouTube disimpan."""
+    return Path.home() / "Music" / "AudioSplitter" / "Downloads"
+
+
+# Pola file sisa download yang gagal / terputus. File-file ini bukan
+# hasil download yang utuh, jadi aman dihapus kapan saja.
+_PART_PATTERNS = ("*.part", "*.part-Frag*", "*.ytdl", "*.temp")
+
+
+def cleanup_part_files(out_dir: str | Path) -> list[Path]:
+    """Hapus sisa file download yang gagal/terputus di `out_dir`.
+
+    Mengembalikan daftar file yang dihapus. File MP3 yang sudah jadi
+    tidak disentuh.
+    """
+    removed: list[Path] = []
+    out_dir = Path(out_dir)
+    if not out_dir.is_dir():
+        return removed
+    for pattern in _PART_PATTERNS:
+        for path in out_dir.glob(pattern):
+            try:
+                path.unlink()
+                removed.append(path)
+            except OSError:
+                pass
+    return removed
+
+
+def clean_downloads(out_dir: str | Path) -> tuple[int, int]:
+    """Hapus semua file di folder download, kembalikan (jumlah, byte)."""
+    out_dir = Path(out_dir)
+    count = 0
+    freed = 0
+    if not out_dir.is_dir():
+        return count, freed
+    for path in out_dir.iterdir():
+        if not path.is_file():
+            continue
+        try:
+            freed += path.stat().st_size
+            path.unlink()
+            count += 1
+        except OSError:
+            pass
+    return count, freed
+
+
 def download_audio(
     url: str,
     out_dir: str | Path,
@@ -49,6 +98,8 @@ def download_audio(
         )
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
+    # Bersihkan dulu sisa download gagal sebelumnya, supaya tidak numpuk.
+    cleanup_part_files(out_dir)
 
     downloaded: list[Path] = []
 
@@ -85,8 +136,13 @@ def download_audio(
     if ffmpeg_path is not None:
         opts["ffmpeg_location"] = str(Path(ffmpeg_path).parent)
 
-    with yt_dlp.YoutubeDL(opts) as ydl:
-        ydl.download([url])
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            ydl.download([url])
+    except Exception:
+        # Download gagal/terputus: jangan tinggalkan file .part.
+        cleanup_part_files(out_dir)
+        raise
 
     if downloaded:
         mp3 = downloaded[0].with_suffix(".mp3")
