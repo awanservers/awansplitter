@@ -5,7 +5,7 @@ import subprocess
 
 import pytest
 
-from app.ffmpeg_utils import format_time, parse_timestamp, parse_timestamp_list
+from app.ffmpeg_utils import format_time, get_audio_info, parse_timestamp, parse_timestamp_list
 from app.splitter import segments_equal, segments_from_silences, segments_from_timestamps
 
 
@@ -47,28 +47,41 @@ def test_segments_equal():
 
 
 @pytest.mark.ffmpeg
+def test_get_audio_info(tmp_path):
+    if subprocess.run(["which", "ffmpeg"], capture_output=True).returncode != 0:
+        pytest.skip("ffmpeg tidak tersedia di mesin ini")
+    out = tmp_path / "tone.wav"
+    subprocess.run(
+        ["ffmpeg", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=2", str(out)],
+        check=True, capture_output=True,
+    )
+    info = get_audio_info(out)
+    assert info["duration"] == pytest.approx(2.0, abs=0.1)
+    assert info["sample_rate_hz"] > 0
+    assert info["channels"] >= 1
+
+
+@pytest.mark.ffmpeg
 def test_detect_silences_integration(tmp_path):
-    """Buat file test: nada 2 detik, sunyi 2 detik, nada 2 detik, lalu deteksi."""
+    """Buat file test: nada 3 detik, sunyi 1,5 detik, nada 3 detik, lalu deteksi."""
     if subprocess.run(["which", "ffmpeg"], capture_output=True).returncode != 0:
         pytest.skip("ffmpeg tidak tersedia di mesin ini")
     out = tmp_path / "test.wav"
-    # sine 2 detik + sunyi 2 detik + sine 2 detik
     subprocess.run(
         [
             "ffmpeg", "-y",
-            "-f", "lavfi", "-i", "sine=frequency=440:duration=2",
-            "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo",
-            "-f", "lavfi", "-i", "sine=frequency=880:duration=2",
+            "-f", "lavfi", "-i", "sine=frequency=440:duration=3",
+            "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo:duration=1.5",
+            "-f", "lavfi", "-i", "sine=frequency=880:duration=3",
             "-filter_complex",
-            "[0:a][1:a]concat=n=2:v=0:a=1[out1];[out1][2:a]concat=n=2:v=0:a=1[out]",
+            "[0:a][1:a][2:a]concat=n=3:v=0:a=1[out]",
             "-map", "[out]", str(out),
         ],
         check=True, capture_output=True,
     )
-    # Nota: file di atas durasinya tidak persis 6 detik karena anullsrc tanpa durasi,
-    # jadi tes ini hanya memastikan detect_silences tidak crash.
     from app.ffmpeg_utils import detect_silences, get_duration
 
-    assert get_duration(out) > 0
-    silences = detect_silences(out, noise_db=-35, min_duration=0.5)
-    assert isinstance(silences, list)
+    assert get_duration(out) == pytest.approx(7.5, abs=0.2)
+    silences = detect_silences(out, noise_db=-35, min_duration=1.0)
+    assert len(silences) == 1
+    assert silences[0][0] == pytest.approx(3.0, abs=0.2)
