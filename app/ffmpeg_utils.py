@@ -201,6 +201,108 @@ def detect_silences(
     return silences
 
 
+def get_rms_series(
+    path: str | Path, window_sec: float = 1.0, sample_rate: int = 8000,
+) -> list[float]:
+    """Volume (RMS, dB) tiap jendela waktu, dihitung dari audio yang
+    di-decode ffmpeg jadi PCM mono 8 kHz. Dipakai deteksi lembah volume:
+    mix DJ jarang benar-benar sunyi, tapi pergantian lagu biasanya
+    ditandai volume yang turun sesaat dibanding sekitarnya."""
+    import array
+    import math
+    import sys
+
+    ffmpeg = find_ffmpeg()
+    cmd = [
+        ffmpeg, "-v", "error", "-i", str(path),
+        "-vn", "-ac", "1", "-ar", str(sample_rate), "-f", "s16le", "-",
+    ]
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, **no_window_kwargs())
+    assert proc.stdout is not None
+    samples_per_window = int(sample_rate * window_sec)
+    bytes_per_window = samples_per_window * 2
+    series: list[float] = []
+    while True:
+        chunk = proc.stdout.read(bytes_per_window)
+        if not chunk or len(chunk) < bytes_per_window:
+            break
+        arr = array.array("h")
+        arr.frombytes(chunk)
+        if sys.byteorder == "big":
+            arr.byteswap()
+        mean_sq = sum(x * x for x in arr) / len(arr)
+        rms = math.sqrt(mean_sq) / 32768.0
+        series.append(20 * math.log10(rms) if rms > 0 else -120.0)
+    proc.wait(timeout=3600)
+    return series
+
+
+def detect_volume_valleys(
+    path: str | Path,
+    min_track_length: float = 30.0,
+    prominence_db: float = 3.0,
+    window_sec: float = 1.0,
+    smooth_sec: float = 3.0,
+) -> list[float]:
+    """Cari titik potong di lembah volume: titik di mana volume paling
+    rendah dibanding sekitarnya, dan setidaknya `prominence_db` lebih
+    rendah dari volume tertinggi dalam 30 detik di sekitarnya.
+
+    Lembah yang lebar/datar (beberapa jendela berurutan sama rendahnya)
+    digabung jadi satu potongan di tengahnya, supaya satu transisi
+    tidak menghasilkan beberapa potongan.
+
+    Mengembalikan daftar waktu potong (detik), sudah diurutkan dan
+    berjarak minimal `min_track_length` satu sama lain.
+    """
+    series = get_rms_series(path, window_sec=window_sec)
+    if len(series) < 3:
+        return []
+    # Ratakan sedikit (3 detik) supaya fluktuasi kecil tidak jadi lembah
+    # palsu. Jendela rata-rata jangan lebih lebar dari lembah yang dicari.
+    half = max(1, int(smooth_sec / window_sec / 2))
+    smooth = [
+        sum(series[max(0, i - half):i + half + 1])
+        / len(series[max(0, i - half):i + half + 1])
+        for i in range(len(series))
+    ]
+    local_radius = max(1, int(5 / window_sec))
+    prominence_radius = max(1, int(30 / window_sec))
+    # Kumpulkan indeks lembah, lalu gabung yang berurutan jadi satu.
+    groups: list[list[int]] = []
+    for i, value in enumerate(smooth):
+        lo = max(0, i - local_radius)
+        hi = min(len(smooth), i + local_radius + 1)
+        if value > min(smooth[lo:hi]):
+            continue
+        plo = max(0, i - prominence_radius)
+        phi = min(len(smooth), i + prominence_radius + 1)
+        depth = max(smooth[plo:phi]) - value
+        if depth < prominence_db:
+            continue
+        if groups and groups[-1][-1] == i - 1:
+            groups[-1].append(i)
+        else:
+            groups.append([i])
+    candidates: list[tuple[float, float]] = []  # (kedalaman, waktu)
+    for group in groups:
+        mid = group[len(group) // 2]
+        plo = max(0, mid - prominence_radius)
+        phi = min(len(smooth), mid + prominence_radius + 1)
+        depth = max(smooth[plo:phi]) - smooth[mid]
+        candidates.append((depth, mid * window_sec))
+    # Ambil yang paling dalam dulu, tolak yang terlalu dekat dengan
+    # potongan yang sudah diterima (min. jarak lagu).
+    cuts: list[float] = []
+    for _depth, cut in sorted(candidates, reverse=True):
+        if cut < min_track_length:
+            continue
+        if any(abs(cut - c) < min_track_length for c in cuts):
+            continue
+        cuts.append(cut)
+    return sorted(cuts)
+
+
 def parse_timestamp(value: str) -> float:
     """Terima '90', '1:30', '01:02:30' -> detik (float)."""
     value = value.strip()
