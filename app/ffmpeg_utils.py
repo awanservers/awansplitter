@@ -12,7 +12,27 @@ import json
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
+
+
+def no_window_kwargs() -> dict:
+    """Kwargs supaya ffmpeg/ffprobe tidak membuka jendela console hitam
+    di Windows. Tanpa ini, setiap kali export (dan deteksi) muncul kotak
+    hitam `...\\Temp\\_MEI...\\ffmpeg.EXE` di atas aplikasi.
+
+    Di Linux/macOS tidak ada efek, jadi aman dipakai di semua subprocess
+    ffmpeg/ffprobe di proyek ini.
+    """
+    if sys.platform != "win32":
+        return {}
+    startupinfo = subprocess.STARTUPINFO()
+    startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    startupinfo.wShowWindow = subprocess.SW_HIDE
+    return {
+        "startupinfo": startupinfo,
+        "creationflags": subprocess.CREATE_NO_WINDOW,
+    }
 
 
 def find_ffmpeg() -> str:
@@ -53,7 +73,8 @@ def check_ffmpeg_available() -> tuple[bool, str]:
     try:
         ffmpeg = find_ffmpeg()
         out = subprocess.run(
-            [ffmpeg, "-version"], capture_output=True, text=True, timeout=10
+            [ffmpeg, "-version"], capture_output=True, text=True, timeout=10,
+            **no_window_kwargs(),
         )
         first_line = (out.stdout or "").splitlines()[0] if out.stdout else ffmpeg
         return True, first_line
@@ -78,7 +99,9 @@ def get_audio_info(path: str | Path) -> dict:
         ffprobe, "-v", "quiet", "-print_format", "json",
         "-show_format", "-show_streams", str(path),
     ]
-    result = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    result = subprocess.run(
+        cmd, capture_output=True, text=True, timeout=60, **no_window_kwargs()
+    )
     if result.returncode != 0:
         raise RuntimeError(f"ffprobe gagal membaca file: {result.stderr.strip()}")
     data = json.loads(result.stdout)
@@ -125,7 +148,9 @@ def detect_silences(
         "-af", f"silencedetect=noise={noise_db}dB:d={min_duration}",
         "-f", "null", "-",
     ]
-    result = subprocess.run(cmd, capture_output=True, text=True, timeout=3600)
+    result = subprocess.run(
+        cmd, capture_output=True, text=True, timeout=3600, **no_window_kwargs()
+    )
     output = result.stderr or ""
 
     silences: list[tuple[float, float]] = []
