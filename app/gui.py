@@ -69,8 +69,11 @@ STYLE = """
 QWidget { font-family: "Segoe UI", sans-serif; font-size: 10pt; color: #e6e9ef; }
 QMainWindow { background: #0e1015; }
 QGroupBox {
-    background: #171a21; border: 1px solid #262b36; border-radius: 12px;
-    margin-top: 10px; padding: 14px; font-weight: 600; color: #f1f5f9;
+    background: #171a21; border: 1px solid #262b36; border-radius: 16px;
+    margin-top: 12px; padding: 18px; font-weight: 600; color: #f1f5f9;
+}
+QFrame#summaryCard {
+    background: #0f2a33; border: 1px solid #22d3ee; border-radius: 12px;
 }
 QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 6px; color: #f8fafc; }
 QLabel { color: #e6e9ef; }
@@ -431,6 +434,37 @@ class MainWindow(QMainWindow):
         footer_layout.addWidget(self.log)
         layout.addWidget(footer)
 
+        # Overlay "sedang proses" untuk deteksi: menutupi seluruh aplikasi
+        # dengan latar gelap + kartu di tengah, supaya user tahu ada proses
+        # yang sedang berjalan saat klik Deteksi Potongan.
+        self.process_overlay = QFrame(self)
+        self.process_overlay.setObjectName("processOverlay")
+        self.process_overlay.setStyleSheet(
+            "QFrame#processOverlay { background: rgba(14, 16, 21, 0.88);"
+            " border: none; border-radius: 0; }"
+            "QFrame#overlayCard { background: #171a21; border: 1px solid #22d3ee;"
+            " border-radius: 16px; }"
+        )
+        overlay_layout = QVBoxLayout(self.process_overlay)
+        overlay_layout.setAlignment(Qt.AlignCenter)
+        overlay_card = QFrame()
+        overlay_card.setObjectName("overlayCard")
+        overlay_card.setFixedWidth(420)
+        card_layout = QVBoxLayout(overlay_card)
+        card_layout.setContentsMargins(28, 24, 28, 24)
+        card_layout.setSpacing(10)
+        self.overlay_title = QLabel("Mendeteksi potongan...")
+        self.overlay_title.setObjectName("statusBig")
+        self.overlay_title.setAlignment(Qt.AlignCenter)
+        card_layout.addWidget(self.overlay_title)
+        overlay_sub = QLabel("ffmpeg sedang membaca jeda sunyi di file kamu.\nMohon tunggu sebentar...")
+        overlay_sub.setObjectName("muted")
+        overlay_sub.setAlignment(Qt.AlignCenter)
+        overlay_sub.setWordWrap(True)
+        card_layout.addWidget(overlay_sub)
+        overlay_layout.addWidget(overlay_card)
+        self.process_overlay.hide()
+
         self._go_to_page(0)
         ok, msg = check_ffmpeg_available()
         if ok:
@@ -443,6 +477,21 @@ class MainWindow(QMainWindow):
                 "Aplikasi butuh ffmpeg untuk memotong audio. "
                 "Install ffmpeg dulu, atau letakkan ffmpeg.exe di folder ffmpeg/bin/.",
             )
+
+    def resizeEvent(self, event):
+        if hasattr(self, "process_overlay"):
+            self.process_overlay.setGeometry(self.rect())
+        super().resizeEvent(event)
+
+    def _show_process_overlay(self, title="Mendeteksi potongan..."):
+        self.overlay_title.setText(title)
+        self.process_overlay.setGeometry(self.rect())
+        self.process_overlay.raise_()
+        self.process_overlay.show()
+        QApplication.processEvents()
+
+    def _hide_process_overlay(self):
+        self.process_overlay.hide()
 
     # ---------- Halaman 1: Pilih Lagu ----------
     def _build_page1(self):
@@ -608,15 +657,19 @@ class MainWindow(QMainWindow):
         self.detect_status.setObjectName("muted")
         self.detect_status.setWordWrap(True)
         box_layout.addWidget(self.detect_status)
-        left_layout.addWidget(box)
-        left_layout.addStretch()
+        box_layout.addStretch()
+        # Box kiri dibuat melebar vertikal (stretch=1), sama tinggi dengan
+        # box hasil di kanan. Sebelumnya ada addStretch di bawah box kiri,
+        # jadi box kiri pendek dan box kanan lebih tinggi.
+        left_layout.addWidget(box, stretch=1)
         layout.addWidget(left)
 
         right = QWidget()
         right_layout = QVBoxLayout(right)
         right_layout.setContentsMargins(0, 0, 0, 0)
         right_layout.setSpacing(8)
-        right_layout.addWidget(QLabel("Hasil potongan - klik nama / waktu untuk mengedit:"))
+        results_box = QGroupBox("Hasil potongan - klik nama / waktu untuk mengedit")
+        results_layout = QVBoxLayout(results_box)
         self.table = QTableWidget(0, 5)
         self.table.setHorizontalHeaderLabels(["No", "Nama", "Mulai", "Akhir", "Durasi"])
         self.table.setAlternatingRowColors(True)
@@ -633,7 +686,8 @@ class MainWindow(QMainWindow):
         self.table.setColumnWidth(2, 110)
         self.table.setColumnWidth(3, 110)
         self.table.setColumnWidth(4, 110)
-        right_layout.addWidget(self.table, stretch=1)
+        results_layout.addWidget(self.table, stretch=1)
+        right_layout.addWidget(results_box, stretch=1)
         layout.addWidget(right, stretch=1)
         self._update_mode_ui()
         return page
@@ -673,23 +727,79 @@ class MainWindow(QMainWindow):
         box_layout.addLayout(fmt_row)
         layout.addWidget(box)
 
+        # Ringkasan dalam kartu highlight, bukan teks polos di atas latar.
+        summary_card = QFrame()
+        summary_card.setObjectName("summaryCard")
+        summary_layout = QVBoxLayout(summary_card)
+        summary_layout.setContentsMargins(14, 12, 14, 12)
         self.summary_label = QLabel("")
         self.summary_label.setWordWrap(True)
-        layout.addWidget(self.summary_label)
+        self.summary_label.setStyleSheet("font-weight: 700; color: #f8fafc;")
+        summary_layout.addWidget(self.summary_label)
+        layout.addWidget(summary_card)
+
+        # Pilih lagu yang mau disimpan: centang = ikut di-export, dan
+        # lagu yang tidak diinginkan bisa dihapus dari daftar.
+        pick_box = QGroupBox("Pilih lagu yang mau disimpan")
+        pick_layout = QVBoxLayout(pick_box)
+        pick_hint = QLabel("Centang lagu yang mau disimpan. Pilih baris lalu klik Hapus untuk membuang lagu yang tidak diinginkan.")
+        pick_hint.setObjectName("muted")
+        pick_hint.setWordWrap(True)
+        pick_layout.addWidget(pick_hint)
+        self.save_table = QTableWidget(0, 5)
+        self.save_table.setHorizontalHeaderLabels(["Simpan", "No", "Nama", "Mulai", "Durasi"])
+        self.save_table.setAlternatingRowColors(True)
+        self.save_table.setSelectionBehavior(QTableWidget.SelectRows)
+        # Nama/waktu diedit di halaman 2; di sini hanya centang + pilih baris.
+        self.save_table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.save_table.verticalHeader().setVisible(False)
+        self.save_table.verticalHeader().setDefaultSectionSize(30)
+        save_header = self.save_table.horizontalHeader()
+        save_header.setSectionResizeMode(0, QHeaderView.Fixed)
+        save_header.setSectionResizeMode(1, QHeaderView.Fixed)
+        save_header.setSectionResizeMode(2, QHeaderView.Stretch)
+        save_header.setSectionResizeMode(3, QHeaderView.Fixed)
+        save_header.setSectionResizeMode(4, QHeaderView.Fixed)
+        self.save_table.setColumnWidth(0, 64)
+        self.save_table.setColumnWidth(1, 56)
+        self.save_table.setColumnWidth(3, 110)
+        self.save_table.setColumnWidth(4, 110)
+        self.save_table.itemChanged.connect(self._on_save_table_changed)
+        pick_layout.addWidget(self.save_table, stretch=1)
+        pick_btns = QHBoxLayout()
+        btn_select_all = QPushButton("Pilih Semua")
+        btn_select_all.clicked.connect(self._select_all_save)
+        btn_deselect_all = QPushButton("Batalkan Semua")
+        btn_deselect_all.clicked.connect(self._deselect_all_save)
+        self.btn_delete_save = QPushButton("Hapus yang dipilih")
+        self.btn_delete_save.clicked.connect(self._delete_selected_save)
+        pick_btns.addWidget(btn_select_all)
+        pick_btns.addWidget(btn_deselect_all)
+        pick_btns.addStretch()
+        pick_btns.addWidget(self.btn_delete_save)
+        pick_layout.addLayout(pick_btns)
+        layout.addWidget(pick_box, stretch=1)
 
         preview_box = QGroupBox("Preview nama file hasil")
         preview_layout = QVBoxLayout(preview_box)
         self.preview_label = QLabel("-")
         self.preview_label.setWordWrap(True)
+        self.preview_label.setStyleSheet('font-family: "Consolas", monospace; color: #a5f3fc;')
         preview_layout.addWidget(self.preview_label)
         layout.addWidget(preview_box)
-        layout.addStretch()
         return page
 
     def _refresh_page3(self):
+        # Ambil editan nama/waktu dari tabel halaman 2, kalau ada.
+        if self.table.rowCount():
+            try:
+                self.segments = self._read_table_segments()
+            except Exception:  # noqa: BLE001 - biarkan segmen lama dipakai
+                pass
         if not self.segments:
             self.summary_label.setText("Belum ada potongan. Kembali ke halaman 2 dan klik Deteksi Potongan.")
             self.preview_label.setText("-")
+            self.save_table.setRowCount(0)
             return
         fmt = self.format_combo.currentText()
         total = sum(s.duration for s in self.segments)
@@ -697,9 +807,75 @@ class MainWindow(QMainWindow):
             f"{len(self.segments)} lagu  •  total durasi {format_time(total)}  •  "
             f"format {fmt.upper()}  •  folder: {self.output_edit.text()}"
         )
-        names = [f"{s.display_name()}.{fmt}" for s in self.segments[:6]]
-        extra = f"\n... dan {len(self.segments) - 6} file lagi" if len(self.segments) > 6 else ""
-        self.preview_label.setText("\n".join(names) + extra)
+        self._fill_save_table()
+        self._update_preview()
+
+    def _on_save_table_changed(self, item):
+        if item is not None and item.column() == 0 and self.save_table.rowCount():
+            self._update_preview()
+
+    def _fill_save_table(self):
+        self.save_table.blockSignals(True)
+        self.save_table.setRowCount(len(self.segments))
+        for i, seg in enumerate(self.segments):
+            check = QTableWidgetItem()
+            check.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled)
+            check.setCheckState(Qt.Checked)
+            self.save_table.setItem(i, 0, check)
+            self.save_table.setItem(i, 1, QTableWidgetItem(str(seg.index)))
+            self.save_table.setItem(i, 2, QTableWidgetItem(seg.label))
+            self.save_table.setItem(i, 3, QTableWidgetItem(format_time(seg.start)))
+            self.save_table.setItem(i, 4, QTableWidgetItem(format_time(seg.duration)))
+        self.save_table.blockSignals(False)
+
+    def _get_export_segments(self) -> list[Segment]:
+        """Hanya lagu yang dicentang di halaman 3 yang ikut di-export."""
+        if not hasattr(self, "save_table") or self.save_table.rowCount() == 0:
+            return self._read_table_segments()
+        all_segs = self._read_table_segments()
+        chosen = []
+        for row in range(self.save_table.rowCount()):
+            item = self.save_table.item(row, 0)
+            if item is not None and item.checkState() == Qt.Checked:
+                chosen.append(all_segs[row])
+        return chosen
+
+    def _update_preview(self):
+        fmt = self.format_combo.currentText()
+        chosen = self._get_export_segments() if self.save_table.rowCount() else self.segments
+        names = [f"{s.display_name()}.{fmt}" for s in chosen[:6]]
+        extra = f"\n... dan {len(chosen) - 6} file lagi" if len(chosen) > 6 else ""
+        self.preview_label.setText("\n".join(names) + extra if names else "-")
+        total = len(self.segments)
+        self.summary_label.setText(
+            f"{len(chosen)} dari {total} lagu dipilih  •  "
+            f"total durasi {format_time(sum(s.duration for s in self.segments))}  •  "
+            f"format {fmt.upper()}  •  folder: {self.output_edit.text()}"
+        )
+
+    def _set_all_save_checked(self, checked: bool):
+        for row in range(self.save_table.rowCount()):
+            item = self.save_table.item(row, 0)
+            if item is not None:
+                item.setCheckState(Qt.Checked if checked else Qt.Unchecked)
+        self._update_preview()
+
+    def _select_all_save(self):
+        self._set_all_save_checked(True)
+
+    def _deselect_all_save(self):
+        self._set_all_save_checked(False)
+
+    def _delete_selected_save(self):
+        rows = sorted({item.row() for item in self.save_table.selectedItems()}, reverse=True)
+        if not rows:
+            self._show_dialog("warning", "Belum ada yang dipilih", "Klik dulu baris lagu yang mau dihapus.")
+            return
+        for row in rows:
+            del self.segments[row]
+        self._fill_table()
+        self._refresh_page3()
+        self._log(f"Dihapus {len(rows)} lagu dari daftar.")
 
     # ---------- Halaman 4: Proses ----------
     def _build_page4(self):
@@ -790,7 +966,11 @@ class MainWindow(QMainWindow):
             self.btn_start_export.setEnabled(False)
             return
         self.btn_start_export.setEnabled(True)
-        self.status_big.setText(f"Siap export {len(self.segments)} lagu")
+        chosen = self._get_export_segments() if self.save_table.rowCount() else self.segments
+        if len(chosen) != len(self.segments):
+            self.status_big.setText(f"Siap export {len(chosen)} dari {len(self.segments)} lagu")
+        else:
+            self.status_big.setText(f"Siap export {len(self.segments)} lagu")
         self.current_file_label.setText(
             f"Format {self.format_combo.currentText().upper()}  •  ke {self.output_edit.text()}"
         )
@@ -822,6 +1002,8 @@ class MainWindow(QMainWindow):
         self.segments = []
         self.exported_results = []
         self.table.setRowCount(0)
+        if hasattr(self, "save_table"):
+            self.save_table.setRowCount(0)
         self.detect_status.setText("Belum dideteksi. Pilih file di halaman 1, lalu klik Deteksi Potongan.")
         self.big_progress.setValue(0)
         self.percent_label.setText("0%")
@@ -898,9 +1080,15 @@ class MainWindow(QMainWindow):
         if not self.input_path:
             self._show_dialog("warning", "Belum ada file", "Pilih file mix dulu di halaman 1.")
             return
+        self.btn_detect.setEnabled(False)
+        self._show_process_overlay()
+        # Tunda kerja 80ms supaya overlay sempat tampil di layar sebelum
+        # ffmpeg memblokir UI thread.
+        QTimer.singleShot(80, self._do_detect_segments)
+
+    def _do_detect_segments(self):
         mode = self.mode_combo.currentIndex()
         self.detect_status.setText("Mendeteksi... (file 2 jam butuh waktu sebentar)")
-        QApplication.processEvents()
         try:
             if mode == 0:
                 self._log("Mendeteksi jeda sunyi...")
@@ -917,6 +1105,8 @@ class MainWindow(QMainWindow):
             elif mode == 1:
                 timestamps = parse_timestamp_list(self.timestamp_edit.toPlainText())
                 if len(timestamps) < 1:
+                    self._hide_process_overlay()
+                    self.btn_detect.setEnabled(True)
                     self._show_dialog("warning", "Timestamp kosong", "Isi minimal 1 waktu.")
                     return
                 self.segments = segments_from_timestamps(self.duration, timestamps)
@@ -928,19 +1118,25 @@ class MainWindow(QMainWindow):
                 )
         except Exception as exc:  # noqa: BLE001
             self.detect_status.setText(f"Gagal deteksi: {exc}")
+            self._hide_process_overlay()
+            self.btn_detect.setEnabled(True)
             self._show_dialog("warning", "Gagal deteksi", str(exc))
             return
 
-        self._fill_table()
-        self.detect_status.setText(
-            f"Ditemukan {len(self.segments)} lagu. Cek tabel di bawah, edit kalau ada yang meleset, lalu klik Lanjut."
-        )
-        self._log(f"Hasil: {len(self.segments)} lagu terdeteksi.")
-        if mode == 0 and len(self.segments) <= 1:
-            self._log(
-                "Tips: hanya 1 lagu terdeteksi. Coba ambang sunyi -30 dB atau "
-                "min. jeda lebih kecil, atau pakai mode timestamp manual."
+        try:
+            self._fill_table()
+            self.detect_status.setText(
+                f"Ditemukan {len(self.segments)} lagu. Cek tabel di bawah, edit kalau ada yang meleset, lalu klik Lanjut."
             )
+            self._log(f"Hasil: {len(self.segments)} lagu terdeteksi.")
+            if mode == 0 and len(self.segments) <= 1:
+                self._log(
+                    "Tips: hanya 1 lagu terdeteksi. Coba ambang sunyi -30 dB atau "
+                    "min. jeda lebih kecil, atau pakai mode timestamp manual."
+                )
+        finally:
+            self._hide_process_overlay()
+            self.btn_detect.setEnabled(True)
 
     def _fill_table(self):
         self.table.setRowCount(len(self.segments))
@@ -970,9 +1166,12 @@ class MainWindow(QMainWindow):
             self._show_dialog("warning", "Belum ada potongan", "Klik 'Deteksi Potongan' dulu di halaman 2.")
             return
         try:
-            segments = self._read_table_segments()
+            segments = self._get_export_segments()
         except Exception as exc:  # noqa: BLE001
             self._show_dialog("warning", "Waktu tidak valid", str(exc))
+            return
+        if not segments:
+            self._show_dialog("warning", "Belum ada lagu dipilih", "Centang minimal 1 lagu di halaman 3.")
             return
 
         output_dir = self.output_edit.text().strip()
