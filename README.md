@@ -12,11 +12,14 @@ Aplikasi Windows untuk memotong file audio mix (misal 1 file 2 jam berisi 20 lag
 
 > Catatan: file exe cukup besar (80-100 MB) karena sudah berisi Python + ffmpeg di dalamnya.
 
-## Cara pakai
+## Cara pakai (wizard 4 halaman)
 
-1. Pilih atau drag-drop file mix (MP3 / WAV / FLAC / M4A).
-2. Pilih mode potong:
-   - **Otomatis - jeda sunyi**: cocok kalau antar lagu ada jeda hening 0,5-2 detik. Atur ambang sunyi (default -35 dB) dan min. jeda (default 1 detik).
+1. **Pilih Lagu**: drag-drop atau pilih file mix (MP3 / WAV / FLAC / M4A).
+   Info lagu tampil di halaman ini: nama, judul, artis, album, durasi,
+   format, codec, bitrate, sample rate, channel, ukuran, dan perkiraan
+   jumlah lagu.
+2. **Pengaturan Split**: pilih mode potong, lalu klik **Deteksi Potongan**.
+   - **Otomatis - jeda sunyi**: cocok kalau antar lagu ada jeda hening 0,5-2 detik. Ambang sunyi (default -35 dB), min. jeda (1 detik), min. durasi lagu (30 detik).
    - **Manual - daftar timestamp**: paste daftar waktu, satu per baris. Contoh:
      ```
      00:00
@@ -24,9 +27,12 @@ Aplikasi Windows untuk memotong file audio mix (misal 1 file 2 jam berisi 20 lag
      08:15
      ```
    - **Bagi rata**: bagi jadi N lagu, atau potong tiap X menit.
-3. Klik **Deteksi Potongan**, lalu cek tabel. Nama, waktu mulai, dan waktu akhir bisa diklik untuk diedit.
-4. Pilih folder output dan format (MP3 / WAV / FLAC / M4A), klik **Export Semua Lagu**.
-5. Hasilnya: `01 - Lagu 1.mp3`, `02 - Lagu 2.mp3`, dst.
+   Cek tabel hasil, nama dan waktu bisa diklik untuk diedit.
+3. **Lokasi Simpan**: pilih folder output, format (MP3 / WAV / FLAC / M4A)
+   dan kualitas MP3, lihat preview nama file hasil.
+4. **Proses**: klik **Mulai Export**. Ada progress besar, persen, nama file
+   yang sedang diproses, ikon proses berjalan, dan log di bawah.
+   Hasilnya: `01 - Lagu 1.mp3`, `02 - Lagu 2.mp3`, dst.
 
 ### Tips kalau hasil deteksi meleset
 
