@@ -19,10 +19,11 @@ QComboBox preset, yang sudah terbukti tampil dengan benar di Windows.
 """
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QThread, Signal, QTimer
-from PySide6.QtGui import QFont
+from PySide6.QtGui import QFont, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -156,6 +157,13 @@ QScrollBar:vertical { background: #0a0d12; width: 12px; border: none; }
 QScrollBar::handle:vertical { background: #2e3442; border-radius: 6px; min-height: 30px; }
 QScrollBar::handle:vertical:hover { background: #22d3ee; }
 """
+
+
+def app_icon_path() -> Path:
+    """Lokasi icon.png: di dalam exe ikut dibundel, dari source di app/."""
+    if getattr(sys, "frozen", False):
+        return Path(getattr(sys, "_MEIPASS", ".")) / "icon.png"
+    return Path(__file__).resolve().parent / "icon.png"
 
 
 class ExportWorker(QThread):
@@ -334,6 +342,7 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("AudioSplitter - Potong Mix Jadi Lagu Satuan")
+        self.setWindowIcon(QIcon(str(app_icon_path())))
         # Window bisa diubah ukurannya bebas, dan bisa dikecilkan sampai
         # 720x540. Sebelumnya minimum 920x700, jadi terasa tidak bisa dikecilkan.
         self.resize(1080, 700)
@@ -362,18 +371,28 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
-        # HEADER: hanya judul + keterangan aplikasi.
+        # HEADER: logo di kiri, lalu judul + keterangan aplikasi.
         header = QFrame()
         header.setObjectName("appHeader")
-        header_layout = QVBoxLayout(header)
+        header_layout = QHBoxLayout(header)
         header_layout.setContentsMargins(16, 12, 16, 12)
-        header_layout.setSpacing(4)
+        header_layout.setSpacing(14)
+        logo_label = QLabel()
+        logo_pixmap = QPixmap(str(app_icon_path()))
+        if not logo_pixmap.isNull():
+            logo_label.setPixmap(
+                logo_pixmap.scaled(48, 48, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            )
+        header_layout.addWidget(logo_label)
+        title_box = QVBoxLayout()
+        title_box.setSpacing(4)
         title = QLabel("AudioSplitter")
         title.setObjectName("title")
-        header_layout.addWidget(title)
+        title_box.addWidget(title)
         subtitle = QLabel("Potong file mix jadi lagu per lagu  •  MP3 / WAV / FLAC / M4A")
         subtitle.setObjectName("subtitle")
-        header_layout.addWidget(subtitle)
+        title_box.addWidget(subtitle)
+        header_layout.addLayout(title_box, stretch=1)
         layout.addWidget(header)
 
         # STEPPER: bar sendiri di bawah header, latar berbeda + garis
@@ -693,8 +712,10 @@ class MainWindow(QMainWindow):
     def _build_page3(self):
         # 2 kolom saja: kiri lokasi + format, kanan pilih lagu.
         # Tanpa kartu ringkasan dan preview nama file, supaya fokus.
+        # Margin 0 supaya kotak mentok ke tepi body, tidak ada celah.
         page = QWidget()
         layout = QHBoxLayout(page)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(14)
 
         left = QWidget()
@@ -747,7 +768,10 @@ class MainWindow(QMainWindow):
         # Nama/waktu diedit di halaman 2; di sini hanya centang + pilih baris.
         self.save_table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.save_table.verticalHeader().setVisible(False)
-        self.save_table.verticalHeader().setDefaultSectionSize(36)
+        self.save_table.verticalHeader().setDefaultSectionSize(52)
+        _save_font = self.save_table.font()
+        _save_font.setPointSize(12)
+        self.save_table.setFont(_save_font)
         save_header = self.save_table.horizontalHeader()
         save_header.setSectionResizeMode(0, QHeaderView.Fixed)
         save_header.setSectionResizeMode(1, QHeaderView.Fixed)
@@ -759,8 +783,8 @@ class MainWindow(QMainWindow):
         save_header.setSectionResizeMode(4, QHeaderView.Fixed)
         self.save_table.setColumnWidth(0, 60)
         self.save_table.setColumnWidth(1, 50)
-        self.save_table.setColumnWidth(3, 100)
-        self.save_table.setColumnWidth(4, 132)
+        self.save_table.setColumnWidth(3, 110)
+        self.save_table.setColumnWidth(4, 190)
         self.save_table.itemChanged.connect(self._on_save_table_changed)
         self.save_table.doubleClicked.connect(lambda _: self._play_selected_preview())
         pick_layout.addWidget(self.save_table, stretch=1)
@@ -821,16 +845,16 @@ class MainWindow(QMainWindow):
         widget = QWidget()
         layout = QHBoxLayout(widget)
         layout.setContentsMargins(2, 2, 2, 2)
-        layout.setSpacing(6)
+        layout.setSpacing(10)
         layout.setAlignment(Qt.AlignCenter)
 
         def icon_btn(text, tip):
             btn = QPushButton(text)
             btn.setFlat(True)
-            btn.setFixedSize(32, 32)
+            btn.setFixedSize(44, 44)
             btn.setToolTip(tip)
             font = btn.font()
-            font.setPointSize(15)
+            font.setPointSize(19)
             btn.setFont(font)
             btn.setStyleSheet(
                 "QPushButton { min-height: 0px; min-width: 0px; padding: 0px;"
