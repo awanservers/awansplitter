@@ -6,6 +6,11 @@ on:
       - "v*"
   workflow_dispatch:
 
+# softprops/action-gh-release butuh izin tulis untuk membuat Release.
+# Tanpa ini, GITHUB_TOKEN default hanya bisa baca dan langkah Release gagal 403.
+permissions:
+  contents: write
+
 jobs:
   build-windows:
     runs-on: windows-latest
