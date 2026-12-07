@@ -69,6 +69,37 @@ def find_ffprobe() -> str:
     return "ffprobe"
 
 
+def find_ffplay() -> str:
+    """Cari ffplay (untuk preview audio), sama seperti find_ffmpeg."""
+    candidates = [
+        Path(__file__).resolve().parent.parent / "ffmpeg" / "bin" / "ffplay.exe",
+        Path(__file__).resolve().parent.parent / "ffmpeg" / "bin" / "ffplay",
+        Path(__file__).resolve().parent / "ffplay.exe",
+    ]
+    for cand in candidates:
+        if cand.exists():
+            return str(cand)
+    found = shutil.which("ffplay")
+    if found:
+        return found
+    raise FileNotFoundError(
+        "ffplay tidak ditemukan. ffplay ikut dibundel di dalam exe, "
+        "coba download ulang versi terbaru."
+    )
+
+
+def build_preview_command(
+    ffplay: str, path: str | Path, start: float, seconds: float = 15.0,
+) -> list[str]:
+    """Perintah ffplay untuk memutar cuplikan lagu: mulai di `start`,
+    main selama `seconds` detik, tanpa jendela video."""
+    return [
+        ffplay, "-nodisp", "-autoexit",
+        "-ss", f"{float(start):.3f}", "-t", f"{float(seconds):.3f}",
+        str(path),
+    ]
+
+
 def check_ffmpeg_available() -> tuple[bool, str]:
     try:
         ffmpeg = find_ffmpeg()
