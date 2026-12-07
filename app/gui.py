@@ -83,6 +83,11 @@ QLabel#stepActive { color: #22d3ee; font-weight: 700; }
 QLabel#stepDone { color: #2dd4bf; font-weight: 700; }
 QLabel#stepTodo { color: #5b6474; }
 QFrame#dropZone { background: #171a21; border: 2px dashed #22d3ee; border-radius: 12px; }
+/* Pembeda zona: header kartu gelap + garis bawah, body latar paling
+   gelap, footer sedikit lebih terang + garis atas. Sebelumnya ketiganya
+   satu latar #0e1015 yang sama, jadi mata tidak tahu harus fokus ke mana. */
+QFrame#appHeader { background: #171a21; border: none; border-bottom: 1px solid #2e3442; border-radius: 0; }
+QFrame#appFooter { background: #12161f; border: none; border-top: 1px solid #2e3442; border-radius: 0; }
 QFrame#card { background: #171a21; border: 1px solid #262b36; border-radius: 12px; }
 QPushButton {
     background: #1c2029; border: 1px solid #2e3442; border-radius: 8px;
@@ -333,16 +338,21 @@ class MainWindow(QMainWindow):
         central = QWidget()
         self.setCentralWidget(central)
         layout = QVBoxLayout(central)
-        layout.setContentsMargins(16, 14, 16, 14)
-        layout.setSpacing(12)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
 
-        # Header + stepper
+        # HEADER: frame sendiri, latar kartu gelap + garis bawah.
+        header = QFrame()
+        header.setObjectName("appHeader")
+        header_layout = QVBoxLayout(header)
+        header_layout.setContentsMargins(16, 12, 16, 12)
+        header_layout.setSpacing(4)
         title = QLabel("AudioSplitter")
         title.setObjectName("title")
-        layout.addWidget(title)
+        header_layout.addWidget(title)
         subtitle = QLabel("Potong file mix jadi lagu per lagu  •  MP3 / WAV / FLAC / M4A")
         subtitle.setObjectName("subtitle")
-        layout.addWidget(subtitle)
+        header_layout.addWidget(subtitle)
 
         stepper_row = QHBoxLayout()
         stepper_row.setSpacing(8)
@@ -357,17 +367,28 @@ class MainWindow(QMainWindow):
                 arrow.setObjectName("muted")
                 stepper_row.addWidget(arrow)
         stepper_row.addStretch()
-        layout.addLayout(stepper_row)
+        header_layout.addLayout(stepper_row)
+        layout.addWidget(header)
 
-        # Halaman-halaman wizard
+        # BODY: area kerja wizard, latar paling gelap, dengan margin.
+        body = QWidget()
+        body_layout = QVBoxLayout(body)
+        body_layout.setContentsMargins(16, 14, 16, 14)
+        body_layout.setSpacing(12)
         self.stack = QStackedWidget()
         self.stack.addWidget(self._build_page1())
         self.stack.addWidget(self._build_page2())
         self.stack.addWidget(self._build_page3())
         self.stack.addWidget(self._build_page4())
-        layout.addWidget(self.stack, stretch=1)
+        body_layout.addWidget(self.stack, stretch=1)
+        layout.addWidget(body, stretch=1)
 
-        # Navigasi bawah
+        # FOOTER: frame sendiri, latar sedikit lebih terang + garis atas.
+        footer = QFrame()
+        footer.setObjectName("appFooter")
+        footer_layout = QVBoxLayout(footer)
+        footer_layout.setContentsMargins(16, 12, 16, 12)
+        footer_layout.setSpacing(8)
         nav = QHBoxLayout()
         self.btn_back = QPushButton("‹  Kembali")
         self.btn_back.clicked.connect(self._go_back)
@@ -377,17 +398,19 @@ class MainWindow(QMainWindow):
         nav.addWidget(self.btn_back)
         nav.addStretch()
         nav.addWidget(self.btn_next)
-        layout.addLayout(nav)
+        footer_layout.addLayout(nav)
 
-        # Log selalu di bawah
-        log_label = QLabel("Log:")
-        log_label.setObjectName("muted")
-        layout.addWidget(log_label)
+        # Log hanya tampil di halaman 4 (Proses), saat split/export.
+        # Sebelumnya log ada di footer semua halaman, jadi mengganggu fokus.
+        self.log_label = QLabel("Log:")
+        self.log_label.setObjectName("muted")
+        footer_layout.addWidget(self.log_label)
         self.log = QTextEdit()
         self.log.setObjectName("logBox")
         self.log.setReadOnly(True)
         self.log.setMaximumHeight(96)
-        layout.addWidget(self.log)
+        footer_layout.addWidget(self.log)
+        layout.addWidget(footer)
 
         self._go_to_page(0)
         ok, msg = check_ffmpeg_available()
@@ -718,6 +741,10 @@ class MainWindow(QMainWindow):
     def _go_to_page(self, index):
         self.current_page = index
         self.stack.setCurrentIndex(index)
+        # Log hanya di halaman terakhir (Proses). Di halaman 1-3 footer
+        # hanya berisi tombol navigasi, supaya fokus tidak terpecah.
+        self.log_label.setVisible(index == 3)
+        self.log.setVisible(index == 3)
         for i, lab in enumerate(self.step_labels):
             if i < index:
                 lab.setObjectName("stepDone")
