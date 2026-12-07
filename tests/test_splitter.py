@@ -199,6 +199,13 @@ def test_resplit_segment_tanpa_potongan_baru():
     assert resplit_segment(segs, 0, [25.0], min_track_length=10.0) is segs
 
 
+def test_resplit_segment_hormati_min_durasi_lagu():
+    # Potongan di 45 dan 60 detik ada, tapi min. lagu 120 detik -> tidak
+    # jadi dipecah. Ini yang mencegah serpihan 30-60 detik di tombol ✂.
+    segs = [Segment(1, 0.0, 30.0), Segment(2, 30.0, 90.0)]
+    assert resplit_segment(segs, 1, [45.0, 60.0], min_track_length=120.0) is segs
+
+
 @pytest.mark.ffmpeg
 def test_detect_volume_valleys_rentang(tmp_path):
     wav = tmp_path / "dip.wav"
