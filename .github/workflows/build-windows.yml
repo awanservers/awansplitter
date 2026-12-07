@@ -47,7 +47,7 @@ jobs:
 
       - name: Build EXE with PyInstaller
         run: |
-          pyinstaller --noconfirm --clean --windowed --onefile --name AudioSplitter --icon "app/icon.ico" --add-data "app/icon.png;." --add-binary "ffmpeg/bin/ffmpeg.exe;." --add-binary "ffmpeg/bin/ffprobe.exe;." --add-binary "ffmpeg/bin/ffplay.exe;." main.py
+          pyinstaller --noconfirm --clean --windowed --onefile --name AudioSplitter --collect-all yt_dlp --icon "app/icon.ico" --add-data "app/icon.png;." --add-binary "ffmpeg/bin/ffmpeg.exe;." --add-binary "ffmpeg/bin/ffprobe.exe;." --add-binary "ffmpeg/bin/ffplay.exe;." main.py
 
       - name: Upload EXE artifact
         uses: actions/upload-artifact@v4
