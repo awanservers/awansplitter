@@ -292,7 +292,6 @@ def show_dialog(parent, kind, title, message, secondary_text=None):
 
 def _combo(items, current=None, width=None):
     box = QComboBox()
-    box.setFixedHeight(38)
     for item in items:
         if isinstance(item, tuple):
             box.addItem(item[0], item[1])
@@ -315,8 +314,8 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("AudioSplitter - Potong Mix Jadi Lagu Satuan")
         # Window bisa diubah ukurannya bebas, dan bisa dikecilkan sampai
         # 720x540. Sebelumnya minimum 920x700, jadi terasa tidak bisa dikecilkan.
-        self.resize(940, 700)
-        self.setMinimumSize(720, 540)
+        self.resize(1080, 700)
+        self.setMinimumSize(960, 540)
         self.setAcceptDrops(True)
         self.setStyleSheet(STYLE)
 
@@ -483,18 +482,25 @@ class MainWindow(QMainWindow):
 
     # ---------- Halaman 2: Pengaturan Split ----------
     def _build_page2(self):
+        # Layout berdampingan: kiri pengaturan (lebar tetap 400), kanan
+        # tabel hasil (melebar). Sebelumnya vertikal, jadi saat window
+        # dikecilkan tabel menekan grup pengaturan dan combo kepotong.
         page = QWidget()
-        layout = QVBoxLayout(page)
-        layout.setSpacing(12)
+        layout = QHBoxLayout(page)
+        layout.setSpacing(14)
+
+        left = QWidget()
+        left.setFixedWidth(400)
+        left_layout = QVBoxLayout(left)
+        left_layout.setContentsMargins(0, 0, 0, 0)
+        left_layout.setSpacing(12)
 
         box = QGroupBox("Pengaturan split")
         box_layout = QVBoxLayout(box)
         box_layout.setSpacing(12)
 
-        row = QHBoxLayout()
-        row.addWidget(QLabel("Mode:"))
+        box_layout.addWidget(QLabel("Mode:"))
         self.mode_combo = QComboBox()
-        self.mode_combo.setFixedHeight(38)
         self.mode_combo.addItems([
             "Otomatis - jeda sunyi (silence)",
             "Manual - daftar timestamp",
@@ -502,30 +508,29 @@ class MainWindow(QMainWindow):
             "Bagi rata - per menit",
         ])
         self.mode_combo.currentIndexChanged.connect(self._update_mode_ui)
-        row.addWidget(self.mode_combo, stretch=1)
-        box_layout.addLayout(row)
+        box_layout.addWidget(self.mode_combo)
 
-        # Silence: 3 combo preset, bukan spinbox (spinbox tidak tampil di Windows).
-        silence_grid = QGridLayout()
-        silence_grid.setHorizontalSpacing(16)
-        silence_grid.setVerticalSpacing(6)
-        silence_grid.addWidget(QLabel("Ambang sunyi (dB)"), 0, 0)
-        silence_grid.addWidget(QLabel("Min. jeda (detik)"), 0, 1)
-        silence_grid.addWidget(QLabel("Min. durasi lagu"), 0, 2)
+        # Silence: combo ditumpuk vertikal, lebar penuh, bukan 3 kolom.
+        # Tiga kolom sempit + tinggi paksa = teks kepotong di Windows.
+        silence_layout = QVBoxLayout()
+        silence_layout.setSpacing(6)
+        silence_layout.addWidget(QLabel("Ambang sunyi (dB)"))
         self.noise_combo = _combo(
             [("-25 dB (ketat)", -25.0), ("-30 dB", -30.0), ("-35 dB", -35.0),
-             ("-40 dB", -40.0), ("-45 dB (sensitif)", -45.0)], current=-35.0, width=170)
+             ("-40 dB", -40.0), ("-45 dB (sensitif)", -45.0)], current=-35.0)
+        silence_layout.addWidget(self.noise_combo)
+        silence_layout.addWidget(QLabel("Min. jeda (detik)"))
         self.min_silence_combo = _combo(
             [("0,5 detik", 0.5), ("1 detik", 1.0), ("1,5 detik", 1.5), ("2 detik", 2.0)],
-            current=1.0, width=170)
+            current=1.0)
+        silence_layout.addWidget(self.min_silence_combo)
+        silence_layout.addWidget(QLabel("Min. durasi lagu"))
         self.min_track_combo = _combo(
             [("15 detik", 15), ("30 detik", 30), ("60 detik", 60), ("90 detik", 90)],
-            current=30, width=170)
-        silence_grid.addWidget(self.noise_combo, 1, 0)
-        silence_grid.addWidget(self.min_silence_combo, 1, 1)
-        silence_grid.addWidget(self.min_track_combo, 1, 2)
+            current=30)
+        silence_layout.addWidget(self.min_track_combo)
         self.silence_widget = QWidget()
-        self.silence_widget.setLayout(silence_grid)
+        self.silence_widget.setLayout(silence_layout)
         box_layout.addWidget(self.silence_widget)
 
         self.timestamp_edit = QPlainTextEdit()
@@ -536,20 +541,20 @@ class MainWindow(QMainWindow):
         self.timestamp_edit.setMaximumHeight(120)
         box_layout.addWidget(self.timestamp_edit)
 
-        equal_grid = QGridLayout()
-        equal_grid.setHorizontalSpacing(16)
-        equal_grid.addWidget(QLabel("Jumlah lagu"), 0, 0)
-        equal_grid.addWidget(QLabel("Menit per lagu"), 0, 1)
+        equal_layout = QVBoxLayout()
+        equal_layout.setSpacing(6)
+        equal_layout.addWidget(QLabel("Jumlah lagu"))
         self.count_combo = _combo(
             [("10 lagu", 10), ("15 lagu", 15), ("20 lagu", 20), ("25 lagu", 25),
-             ("30 lagu", 30), ("40 lagu", 40)], current=20, width=170)
+             ("30 lagu", 30), ("40 lagu", 40)], current=20)
+        equal_layout.addWidget(self.count_combo)
+        equal_layout.addWidget(QLabel("Menit per lagu"))
         self.minutes_combo = _combo(
             [("3 menit", 3.0), ("4 menit", 4.0), ("5 menit", 5.0),
-             ("6 menit", 6.0), ("10 menit", 10.0)], current=5.0, width=170)
-        equal_grid.addWidget(self.count_combo, 1, 0)
-        equal_grid.addWidget(self.minutes_combo, 1, 1)
+             ("6 menit", 6.0), ("10 menit", 10.0)], current=5.0)
+        equal_layout.addWidget(self.minutes_combo)
         self.equal_widget = QWidget()
-        self.equal_widget.setLayout(equal_grid)
+        self.equal_widget.setLayout(equal_layout)
         box_layout.addWidget(self.equal_widget)
 
         self.btn_detect = QPushButton("Deteksi Potongan")
@@ -561,9 +566,15 @@ class MainWindow(QMainWindow):
         self.detect_status.setObjectName("muted")
         self.detect_status.setWordWrap(True)
         box_layout.addWidget(self.detect_status)
-        layout.addWidget(box)
+        left_layout.addWidget(box)
+        left_layout.addStretch()
+        layout.addWidget(left)
 
-        layout.addWidget(QLabel("Hasil potongan - klik nama / waktu untuk mengedit:"))
+        right = QWidget()
+        right_layout = QVBoxLayout(right)
+        right_layout.setContentsMargins(0, 0, 0, 0)
+        right_layout.setSpacing(8)
+        right_layout.addWidget(QLabel("Hasil potongan - klik nama / waktu untuk mengedit:"))
         self.table = QTableWidget(0, 5)
         self.table.setHorizontalHeaderLabels(["No", "Nama", "Mulai", "Akhir", "Durasi"])
         self.table.setAlternatingRowColors(True)
@@ -577,10 +588,11 @@ class MainWindow(QMainWindow):
         header.setSectionResizeMode(3, QHeaderView.Fixed)
         header.setSectionResizeMode(4, QHeaderView.Fixed)
         self.table.setColumnWidth(0, 56)
-        self.table.setColumnWidth(2, 120)
-        self.table.setColumnWidth(3, 120)
-        self.table.setColumnWidth(4, 120)
-        layout.addWidget(self.table, stretch=1)
+        self.table.setColumnWidth(2, 110)
+        self.table.setColumnWidth(3, 110)
+        self.table.setColumnWidth(4, 110)
+        right_layout.addWidget(self.table, stretch=1)
+        layout.addWidget(right, stretch=1)
         self._update_mode_ui()
         return page
 
@@ -596,7 +608,6 @@ class MainWindow(QMainWindow):
         out_row = QHBoxLayout()
         out_row.addWidget(QLabel("Folder output:"))
         self.output_edit = QLineEdit(str(Path.home() / "Music" / "AudioSplitter"))
-        self.output_edit.setFixedHeight(38)
         out_row.addWidget(self.output_edit, stretch=1)
         btn_out = QPushButton("Pilih...")
         btn_out.setFixedWidth(100)
@@ -608,7 +619,6 @@ class MainWindow(QMainWindow):
         fmt_row.setSpacing(16)
         fmt_row.addWidget(QLabel("Format:"))
         self.format_combo = QComboBox()
-        self.format_combo.setFixedHeight(38)
         self.format_combo.setFixedWidth(130)
         self.format_combo.addItems(["mp3", "wav", "flac", "m4a"])
         fmt_row.addWidget(self.format_combo)
