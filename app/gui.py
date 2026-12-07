@@ -747,20 +747,20 @@ class MainWindow(QMainWindow):
         # Nama/waktu diedit di halaman 2; di sini hanya centang + pilih baris.
         self.save_table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.save_table.verticalHeader().setVisible(False)
-        self.save_table.verticalHeader().setDefaultSectionSize(30)
+        self.save_table.verticalHeader().setDefaultSectionSize(36)
         save_header = self.save_table.horizontalHeader()
         save_header.setSectionResizeMode(0, QHeaderView.Fixed)
         save_header.setSectionResizeMode(1, QHeaderView.Fixed)
-        # Nama dibatasi 300px (Interactive), jangan Stretch: kalau Stretch,
-        # Nama menyedot semua sisa lebar dan kolom lain tidak kebagian.
-        save_header.setSectionResizeMode(2, QHeaderView.Interactive)
+        # Nama Stretch supaya tabel mengisi lebar panel (tidak ada ruang
+        # kosong besar di kanan). Kolom lain Fixed dengan lebar cukup,
+        # jadi Nama tidak menyedot semuanya sendiri.
+        save_header.setSectionResizeMode(2, QHeaderView.Stretch)
         save_header.setSectionResizeMode(3, QHeaderView.Fixed)
         save_header.setSectionResizeMode(4, QHeaderView.Fixed)
-        self.save_table.setColumnWidth(0, 56)
-        self.save_table.setColumnWidth(1, 48)
-        self.save_table.setColumnWidth(2, 300)
-        self.save_table.setColumnWidth(3, 90)
-        self.save_table.setColumnWidth(4, 104)
+        self.save_table.setColumnWidth(0, 60)
+        self.save_table.setColumnWidth(1, 50)
+        self.save_table.setColumnWidth(3, 100)
+        self.save_table.setColumnWidth(4, 132)
         self.save_table.itemChanged.connect(self._on_save_table_changed)
         self.save_table.doubleClicked.connect(lambda _: self._play_selected_preview())
         pick_layout.addWidget(self.save_table, stretch=1)
@@ -820,16 +820,17 @@ class MainWindow(QMainWindow):
         """
         widget = QWidget()
         layout = QHBoxLayout(widget)
-        layout.setContentsMargins(2, 1, 2, 1)
-        layout.setSpacing(2)
+        layout.setContentsMargins(2, 2, 2, 2)
+        layout.setSpacing(6)
+        layout.setAlignment(Qt.AlignCenter)
 
         def icon_btn(text, tip):
             btn = QPushButton(text)
             btn.setFlat(True)
-            btn.setFixedSize(28, 28)
+            btn.setFixedSize(32, 32)
             btn.setToolTip(tip)
             font = btn.font()
-            font.setPointSize(13)
+            font.setPointSize(15)
             btn.setFont(font)
             btn.setStyleSheet(
                 "QPushButton { min-height: 0px; min-width: 0px; padding: 0px;"
@@ -847,7 +848,6 @@ class MainWindow(QMainWindow):
         btn_del.clicked.connect(lambda _=False, r=row: self._delete_save_row(r))
         for btn in (btn_toggle, btn_edit, btn_del):
             layout.addWidget(btn)
-        layout.addStretch()
         self._save_action_buttons[row] = {"toggle": btn_toggle}
         return widget
 
