@@ -1,27 +1,34 @@
-"""GUI AudioSplitter - PySide6, tema dark modern deep blue.
+"""GUI AudioSplitter - wizard 4 halaman, PySide6.
+Layout tetap wizard kita. Warna dan font hanya mencontoh SATSET JOINER PRO:
+latar hampir hitam, kartu gelap, aksen cyan-teal, tombol gradasi teal ke
+ungu, log teks cyan monospace. Font utama Segoe UI, bersih seperti referensi.
 
-Alur pakai:
-1. Pilih / drag-drop file mix (MP3/WAV/FLAC)
-2. Pilih mode deteksi, atur parameter, klik 'Deteksi Potongan'
-3. Cek & edit tabel (nama, mulai, akhir) kalau ada yang meleset
-4. Pilih folder output + format, klik 'Export Semua'
+Halaman:
+  1. Pilih Lagu    - drag-drop / pilih file, tampilkan metadata lagu
+  2. Pengaturan Split - mode, parameter, deteksi, tabel hasil (bisa diedit)
+  3. Lokasi Simpan - folder output, format, preview nama file hasil
+  4. Proses        - progress besar, persen, file yang sedang diproses, log
 
-v0.1.4: tema dark deep blue eksplisit (#0b1220 / #16213a, aksen #3b82f6).
-Tetap jaga perbaikan v0.1.3: spinbox lebar tetap 96px supaya nilai tidak
-terpotong, dan kolom tabel proporsional.
+Kenapa wizard: di tampilan satu halaman sebelumnya semua kontrol menumpuk,
+spinbox terpotong dan tabel terlalu lebar. Di wizard tiap halaman hanya
+punya satu tugas, jadi kontrol bisa dibuat besar dan jelas.
+
+Pengaturan angka TIDAK lagi pakai QSpinBox. Di build Windows sebelumnya
+nilai spinbox tidak kelihatan (kotak kosong). Semua angka sekarang pakai
+QComboBox preset, yang sudah terbukti tampil dengan benar di Windows.
 """
 from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtCore import Qt, QThread, Signal, QTimer
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
-    QDoubleSpinBox,
     QFileDialog,
     QFrame,
+    QGridLayout,
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
@@ -32,7 +39,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
-    QSpinBox,
+    QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
     QTextEdit,
@@ -44,7 +51,7 @@ from .ffmpeg_utils import (
     check_ffmpeg_available,
     detect_silences,
     format_time,
-    get_duration,
+    get_audio_info,
     parse_timestamp_list,
 )
 from .splitter import (
@@ -55,70 +62,77 @@ from .splitter import (
     segments_from_timestamps,
 )
 
-# Tema dark modern deep blue, eksplisit. Palet: latar #0b1220, kartu #16213a,
-# input #0f1b33, garis #2b3a55, teks #e2e8f0, teks redup #94a3b8,
-# aksen biru #3b82f6. Jangan biarkan Qt mengikuti tema Windows apa adanya,
-# itu yang membuat v0.1.2 jadi gepeng dan terpotong.
 STYLE = """
-QWidget { font-family: "Segoe UI", sans-serif; font-size: 10pt; color: #e2e8f0; }
-QMainWindow { background: #0b1220; }
+/* Palet SATSET JOINER PRO: latar hampir hitam #0e1015, kartu #171a21,
+   input #0a0d12, garis #262b36, aksen cyan-teal #22d3ee, tombol utama
+   gradasi teal ke ungu, log teks cyan monospace di atas hitam. */
+QWidget { font-family: "Segoe UI", sans-serif; font-size: 10pt; color: #e6e9ef; }
+QMainWindow { background: #0e1015; }
 QGroupBox {
-    background: #16213a; border: 1px solid #2b3a55; border-radius: 12px;
-    margin-top: 10px; padding: 14px 14px 12px 14px; font-weight: 600; color: #f1f5f9;
+    background: #171a21; border: 1px solid #262b36; border-radius: 12px;
+    margin-top: 10px; padding: 14px; font-weight: 600; color: #f1f5f9;
 }
 QGroupBox::title { subcontrol-origin: margin; left: 12px; padding: 0 6px; color: #f8fafc; }
-QLabel { color: #e2e8f0; }
-QLabel#muted { color: #94a3b8; }
-QLabel#title { font-size: 16pt; font-weight: 700; color: #f8fafc; }
-QLabel#subtitle { color: #94a3b8; font-size: 9pt; }
-QFrame#dropZone {
-    background: #16213a; border: 2px dashed #3b82f6; border-radius: 12px;
-}
+QLabel { color: #e6e9ef; }
+QLabel#muted { color: #8b93a5; }
+QLabel#title { font-size: 18pt; font-weight: 700; color: #ffffff; }
+QLabel#subtitle { color: #8b93a5; font-size: 9pt; }
+QLabel#bigPercent { font-size: 32pt; font-weight: 700; color: #22d3ee; }
+QLabel#statusBig { font-size: 13pt; font-weight: 700; color: #f8fafc; }
+QLabel#stepActive { color: #22d3ee; font-weight: 700; }
+QLabel#stepDone { color: #2dd4bf; font-weight: 700; }
+QLabel#stepTodo { color: #5b6474; }
+QFrame#dropZone { background: #171a21; border: 2px dashed #22d3ee; border-radius: 12px; }
+QFrame#card { background: #171a21; border: 1px solid #262b36; border-radius: 12px; }
 QPushButton {
-    background: #1e293b; border: 1px solid #334155; border-radius: 8px;
-    padding: 8px 16px; min-height: 32px; color: #e2e8f0;
+    background: #1c2029; border: 1px solid #2e3442; border-radius: 8px;
+    padding: 8px 16px; min-height: 34px; color: #67e8f9;
 }
-QPushButton:hover { background: #273449; border-color: #475569; }
+QPushButton:hover { background: #232833; border-color: #22d3ee; }
+QPushButton:disabled { background: #171a21; border-color: #262b36; color: #5b6474; }
 QPushButton#primary {
-    background: #2563eb; border: 1px solid #2563eb; color: white;
-    font-weight: 600; min-height: 38px;
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #0d9488, stop:1 #6366f1);
+    border: 1px solid #0d9488; color: white;
+    font-weight: 700; min-height: 40px;
 }
-QPushButton#primary:hover { background: #3b82f6; border-color: #3b82f6; }
-QPushButton#primary:disabled { background: #1e3a5f; border-color: #1e3a5f; color: #94a3b8; }
-QComboBox, QLineEdit, QPlainTextEdit, QTextEdit, QSpinBox, QDoubleSpinBox {
-    background: #0f1b33; border: 1px solid #334155; border-radius: 8px;
-    padding: 6px 8px; min-height: 32px; color: #f1f5f9;
-    selection-background-color: #2563eb; selection-color: white;
+QPushButton#primary:hover {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #14b8a6, stop:1 #818cf8);
+    border-color: #14b8a6;
 }
-QComboBox:focus, QLineEdit:focus, QPlainTextEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus {
-    border: 1px solid #60a5fa;
+QComboBox, QLineEdit, QPlainTextEdit, QTextEdit {
+    background: #0a0d12; border: 1px solid #2e3442; border-radius: 8px;
+    padding: 6px 10px; min-height: 36px; color: #f1f5f9;
+    selection-background-color: #0e7490; selection-color: white;
 }
+QComboBox:focus, QLineEdit:focus, QPlainTextEdit:focus { border: 1px solid #22d3ee; }
 QComboBox QAbstractItemView {
-    background: #16213a; color: #e2e8f0; border: 1px solid #334155;
-    selection-background-color: #2563eb;
-}
-QSpinBox, QDoubleSpinBox { padding-right: 4px; }
-QSpinBox::up-button, QSpinBox::down-button, QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {
-    background: #1e293b; border: none; width: 18px;
+    background: #171a21; color: #e6e9ef; border: 1px solid #2e3442;
+    selection-background-color: #0e7490;
 }
 QTableWidget {
-    background: #16213a; border: 1px solid #2b3a55; border-radius: 12px;
-    gridline-color: #2b3a55; alternate-background-color: #1b2947; color: #e2e8f0;
+    background: #171a21; border: 1px solid #262b36; border-radius: 12px;
+    gridline-color: #262b36; alternate-background-color: #1c2029; color: #e6e9ef;
 }
-QTableWidget::item:selected { background: #2563eb; color: white; }
+QTableWidget::item:selected { background: #0e7490; color: white; }
 QHeaderView::section {
-    background: #0f1b33; color: #cbd5e1; font-weight: 600;
-    border: none; border-bottom: 1px solid #2b3a55; padding: 8px;
+    background: #0a0d12; color: #aab2c0; font-weight: 600;
+    border: none; border-bottom: 1px solid #262b36; padding: 8px;
 }
 QProgressBar {
-    border: 1px solid #334155; border-radius: 8px; background: #0f1b33;
-    text-align: center; min-height: 18px; color: #e2e8f0;
+    border: 1px solid #2e3442; border-radius: 10px; background: #0a0d12;
+    text-align: center; min-height: 22px; color: #e6e9ef;
 }
-QProgressBar::chunk { background: #3b82f6; border-radius: 7px; }
-QScrollBar:vertical { background: #0f1b33; width: 12px; border: none; }
-QScrollBar::handle:vertical { background: #334155; border-radius: 6px; min-height: 30px; }
-QScrollBar::handle:vertical:hover { background: #475569; }
-QMessageBox { background: #16213a; }
+QProgressBar::chunk {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #14b8a6, stop:1 #6366f1);
+    border-radius: 9px;
+}
+QTextEdit#logBox {
+    background: #05070a; color: #22d3ee; border: 1px solid #262b36;
+    font-family: "Consolas", monospace; font-size: 9pt; border-radius: 10px;
+}
+QScrollBar:vertical { background: #0a0d12; width: 12px; border: none; }
+QScrollBar::handle:vertical { background: #2e3442; border-radius: 6px; min-height: 30px; }
+QScrollBar::handle:vertical:hover { background: #22d3ee; }
 """
 
 
@@ -127,12 +141,13 @@ class ExportWorker(QThread):
     finished_ok = Signal(list)
     failed = Signal(str)
 
-    def __init__(self, input_path, segments, output_dir, output_format):
+    def __init__(self, input_path, segments, output_dir, output_format, bitrate="192k"):
         super().__init__()
         self.input_path = input_path
         self.segments = segments
         self.output_dir = output_dir
         self.output_format = output_format
+        self.bitrate = bitrate
 
     def run(self):
         try:
@@ -141,35 +156,51 @@ class ExportWorker(QThread):
 
             results = export_all(
                 self.input_path, self.segments, self.output_dir,
-                self.output_format, on_progress=_cb,
+                self.output_format, bitrate=self.bitrate, on_progress=_cb,
             )
             self.finished_ok.emit([str(p) for p in results])
         except Exception as exc:  # noqa: BLE001
             self.failed.emit(str(exc))
 
 
-def _spin_width(spin, width=96):
-    # Lebar tetap: ini perbaikan utama v0.1.3. Sebelumnya spinbox menyusut
-    # mengikuti layout dan nilai -35 / 1.0 / 30 jadi terpotong di layar.
-    spin.setFixedWidth(width)
-    spin.setFixedHeight(34)
-    spin.setAlignment(Qt.AlignRight)
-    return spin
+def _combo(items, current=None, width=None):
+    box = QComboBox()
+    box.setFixedHeight(38)
+    for item in items:
+        if isinstance(item, tuple):
+            box.addItem(item[0], item[1])
+        else:
+            box.addItem(str(item), item)
+    if current is not None:
+        idx = box.findData(current)
+        if idx >= 0:
+            box.setCurrentIndex(idx)
+    if width:
+        box.setFixedWidth(width)
+    return box
 
 
 class MainWindow(QMainWindow):
+    STEPS = ["1. Pilih Lagu", "2. Pengaturan Split", "3. Lokasi Simpan", "4. Proses"]
+
     def __init__(self):
         super().__init__()
         self.setWindowTitle("AudioSplitter - Potong Mix Jadi Lagu Satuan")
-        self.resize(1020, 780)
-        self.setMinimumSize(920, 680)
+        self.resize(1020, 800)
+        self.setMinimumSize(920, 700)
         self.setAcceptDrops(True)
         self.setStyleSheet(STYLE)
 
         self.input_path: Path | None = None
         self.duration: float = 0.0
+        self.audio_info: dict = {}
         self.segments: list[Segment] = []
         self.worker: ExportWorker | None = None
+        self.exported_results: list[str] = []
+        self.current_page = 0
+        self._spin_timer = QTimer(self)
+        self._spin_timer.timeout.connect(self._tick_spinner)
+        self._spin_dots = 0
 
         central = QWidget()
         self.setCentralWidget(central)
@@ -177,42 +208,164 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(16, 14, 16, 14)
         layout.setSpacing(12)
 
-        # --- Header ---
+        # Header + stepper
         title = QLabel("AudioSplitter")
         title.setObjectName("title")
+        layout.addWidget(title)
         subtitle = QLabel("Potong file mix jadi lagu per lagu  •  MP3 / WAV / FLAC / M4A")
         subtitle.setObjectName("subtitle")
-        layout.addWidget(title)
         layout.addWidget(subtitle)
 
-        # --- File input: kartu drop zone ---
+        stepper_row = QHBoxLayout()
+        stepper_row.setSpacing(8)
+        self.step_labels: list[QLabel] = []
+        for i, name in enumerate(self.STEPS):
+            lab = QLabel(name)
+            lab.setObjectName("stepTodo")
+            self.step_labels.append(lab)
+            stepper_row.addWidget(lab)
+            if i < len(self.STEPS) - 1:
+                arrow = QLabel("›")
+                arrow.setObjectName("muted")
+                stepper_row.addWidget(arrow)
+        stepper_row.addStretch()
+        layout.addLayout(stepper_row)
+
+        # Halaman-halaman wizard
+        self.stack = QStackedWidget()
+        self.stack.addWidget(self._build_page1())
+        self.stack.addWidget(self._build_page2())
+        self.stack.addWidget(self._build_page3())
+        self.stack.addWidget(self._build_page4())
+        layout.addWidget(self.stack, stretch=1)
+
+        # Navigasi bawah
+        nav = QHBoxLayout()
+        self.btn_back = QPushButton("‹  Kembali")
+        self.btn_back.clicked.connect(self._go_back)
+        self.btn_next = QPushButton("Lanjut  ›")
+        self.btn_next.setObjectName("primary")
+        self.btn_next.clicked.connect(self._go_next)
+        nav.addWidget(self.btn_back)
+        nav.addStretch()
+        nav.addWidget(self.btn_next)
+        layout.addLayout(nav)
+
+        # Log selalu di bawah
+        log_label = QLabel("Log:")
+        log_label.setObjectName("muted")
+        layout.addWidget(log_label)
+        self.log = QTextEdit()
+        self.log.setObjectName("logBox")
+        self.log.setReadOnly(True)
+        self.log.setMaximumHeight(96)
+        layout.addWidget(self.log)
+
+        self._go_to_page(0)
+        ok, msg = check_ffmpeg_available()
+        if ok:
+            self._log(f"ffmpeg OK: {msg}")
+        else:
+            self._log(f"PERINGATAN: {msg}")
+            QMessageBox.warning(
+                self, "ffmpeg tidak ditemukan",
+                "ffmpeg tidak ditemukan di komputer ini.\n\n"
+                "Aplikasi butuh ffmpeg untuk memotong audio. "
+                "Install ffmpeg dulu, atau letakkan ffmpeg.exe di folder ffmpeg/bin/.",
+            )
+
+    # ---------- Halaman 1: Pilih Lagu ----------
+    def _build_page1(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setSpacing(14)
+
         drop = QFrame()
         drop.setObjectName("dropZone")
-        file_row = QHBoxLayout(drop)
-        file_row.setContentsMargins(14, 12, 14, 12)
-        file_row.setSpacing(12)
-        self.file_label = QLabel("Belum ada file. Drag-drop file mix ke sini, atau klik Pilih File.")
-        self.file_label.setWordWrap(True)
-        btn_file = QPushButton("Pilih File...")
+        drop.setMinimumHeight(150)
+        drop_layout = QVBoxLayout(drop)
+        drop_layout.setContentsMargins(20, 20, 20, 20)
+        drop_hint = QLabel("Seret file mix ke sini")
+        drop_hint.setStyleSheet("font-size: 14pt; font-weight: 700; color: #f8fafc;")
+        drop_hint.setAlignment(Qt.AlignCenter)
+        drop_sub = QLabel("MP3, WAV, FLAC, M4A, OGG  •  contoh: mix 2 jam berisi 20 lagu")
+        drop_sub.setObjectName("muted")
+        drop_sub.setAlignment(Qt.AlignCenter)
+        btn_file = QPushButton("Pilih File Mix...")
         btn_file.setObjectName("primary")
-        btn_file.setFixedWidth(130)
+        btn_file.setFixedWidth(200)
         btn_file.clicked.connect(self.pick_file)
-        file_row.addWidget(self.file_label, stretch=1)
-        file_row.addWidget(btn_file)
+        drop_layout.addWidget(drop_hint)
+        drop_layout.addWidget(drop_sub)
+        drop_layout.addWidget(btn_file, alignment=Qt.AlignCenter)
         layout.addWidget(drop)
 
-        self.info_label = QLabel("")
-        self.info_label.setObjectName("muted")
-        layout.addWidget(self.info_label)
+        # Kartu metadata
+        self.meta_box = QGroupBox("Info lagu")
+        meta_layout = QGridLayout(self.meta_box)
+        meta_layout.setColumnStretch(1, 1)
+        meta_layout.setColumnStretch(3, 1)
+        self.meta_values: dict[str, QLabel] = {}
+        fields = [
+            ("Nama file", "name"), ("Judul", "title"), ("Artis", "artist"),
+            ("Album", "album"), ("Durasi", "duration"), ("Format", "format"),
+            ("Codec", "codec"), ("Bitrate", "bitrate"),
+            ("Sample rate", "sample_rate"), ("Channel", "channels"),
+            ("Ukuran file", "size"), ("Perkiraan lagu", "estimate"),
+        ]
+        for i, (label, key) in enumerate(fields):
+            row, col = divmod(i, 2)
+            meta_layout.addWidget(QLabel(f"{label}:"), row, col * 2)
+            val = QLabel("-")
+            val.setStyleSheet("font-weight: 600; color: #f8fafc;")
+            val.setWordWrap(True)
+            meta_layout.addWidget(val, row, col * 2 + 1)
+            self.meta_values[key] = val
+        self.meta_box.setVisible(False)
+        layout.addWidget(self.meta_box)
+        layout.addStretch()
+        return page
 
-        # --- Mode deteksi ---
-        mode_box = QGroupBox("1.  Cara memotong")
-        mode_layout = QVBoxLayout(mode_box)
-        mode_layout.setSpacing(10)
-        mode_row = QHBoxLayout()
-        mode_row.addWidget(QLabel("Mode:"))
+    def _update_meta(self):
+        if not self.input_path or not self.audio_info:
+            self.meta_box.setVisible(False)
+            return
+        info = self.audio_info
+        size_mb = self.input_path.stat().st_size / 1024 / 1024
+        # Perkiraan kasar: lagu rata-rata 4 menit, hanya untuk gambaran awal.
+        est = max(1, round(self.duration / 240)) if self.duration else 0
+        values = {
+            "name": self.input_path.name,
+            "title": info.get("title") or "-",
+            "artist": info.get("artist") or "-",
+            "album": info.get("album") or "-",
+            "duration": format_time(self.duration),
+            "format": str(info.get("format_name") or "-"),
+            "codec": str(info.get("codec") or "-"),
+            "bitrate": f"{info.get('bitrate_kbps') or 0} kbps" if info.get("bitrate_kbps") else "-",
+            "sample_rate": f"{info.get('sample_rate_hz') or 0:,} Hz" if info.get("sample_rate_hz") else "-",
+            "channels": str(info.get("channels") or "-"),
+            "size": f"{size_mb:.1f} MB",
+            "estimate": f"~{est} lagu (kalau rata-rata 4 menit/lagu)",
+        }
+        for key, text in values.items():
+            self.meta_values[key].setText(text)
+        self.meta_box.setVisible(True)
+
+    # ---------- Halaman 2: Pengaturan Split ----------
+    def _build_page2(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setSpacing(12)
+
+        box = QGroupBox("Pengaturan split")
+        box_layout = QVBoxLayout(box)
+        box_layout.setSpacing(12)
+
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Mode:"))
         self.mode_combo = QComboBox()
-        self.mode_combo.setFixedHeight(34)
+        self.mode_combo.setFixedHeight(38)
         self.mode_combo.addItems([
             "Otomatis - jeda sunyi (silence)",
             "Manual - daftar timestamp",
@@ -220,88 +373,68 @@ class MainWindow(QMainWindow):
             "Bagi rata - per menit",
         ])
         self.mode_combo.currentIndexChanged.connect(self._update_mode_ui)
-        mode_row.addWidget(self.mode_combo, stretch=1)
-        mode_layout.addLayout(mode_row)
+        row.addWidget(self.mode_combo, stretch=1)
+        box_layout.addLayout(row)
 
-        # Pengaturan silence: tiap pengaturan dibuat kolom sendiri supaya
-        # label dan angkanya tidak berdesakan dalam satu baris.
-        silence_row = QHBoxLayout()
-        silence_row.setSpacing(20)
-        for label_text, spin in [
-            ("Ambang sunyi (dB)", _spin_width(QDoubleSpinBox())),
-            ("Min. jeda (detik)", _spin_width(QDoubleSpinBox())),
-            ("Min. durasi lagu (detik)", _spin_width(QSpinBox())),
-        ]:
-            col = QVBoxLayout()
-            col.setSpacing(4)
-            col.addWidget(QLabel(label_text))
-            col.addWidget(spin)
-            silence_row.addLayout(col)
-            if label_text.startswith("Ambang"):
-                self.noise_spin = spin
-            elif label_text.startswith("Min. jeda"):
-                self.min_silence_spin = spin
-            else:
-                self.min_track_spin = spin
-        silence_row.addStretch()
-        self.noise_spin.setRange(-60, -10)
-        self.noise_spin.setValue(-35)
-        self.noise_spin.setSingleStep(1)
-        self.min_silence_spin.setRange(0.3, 5.0)
-        self.min_silence_spin.setValue(1.0)
-        self.min_silence_spin.setSingleStep(0.5)
-        self.min_silence_spin.setDecimals(1)
-        self.min_track_spin.setRange(5, 600)
-        self.min_track_spin.setValue(30)
+        # Silence: 3 combo preset, bukan spinbox (spinbox tidak tampil di Windows).
+        silence_grid = QGridLayout()
+        silence_grid.setHorizontalSpacing(16)
+        silence_grid.setVerticalSpacing(6)
+        silence_grid.addWidget(QLabel("Ambang sunyi (dB)"), 0, 0)
+        silence_grid.addWidget(QLabel("Min. jeda (detik)"), 0, 1)
+        silence_grid.addWidget(QLabel("Min. durasi lagu"), 0, 2)
+        self.noise_combo = _combo(
+            [("-25 dB (ketat)", -25.0), ("-30 dB", -30.0), ("-35 dB", -35.0),
+             ("-40 dB", -40.0), ("-45 dB (sensitif)", -45.0)], current=-35.0, width=170)
+        self.min_silence_combo = _combo(
+            [("0,5 detik", 0.5), ("1 detik", 1.0), ("1,5 detik", 1.5), ("2 detik", 2.0)],
+            current=1.0, width=170)
+        self.min_track_combo = _combo(
+            [("15 detik", 15), ("30 detik", 30), ("60 detik", 60), ("90 detik", 90)],
+            current=30, width=170)
+        silence_grid.addWidget(self.noise_combo, 1, 0)
+        silence_grid.addWidget(self.min_silence_combo, 1, 1)
+        silence_grid.addWidget(self.min_track_combo, 1, 2)
         self.silence_widget = QWidget()
-        self.silence_widget.setLayout(silence_row)
-        mode_layout.addWidget(self.silence_widget)
+        self.silence_widget.setLayout(silence_grid)
+        box_layout.addWidget(self.silence_widget)
 
-        # Timestamp manual
         self.timestamp_edit = QPlainTextEdit()
         self.timestamp_edit.setPlaceholderText(
             "Satu waktu per baris, contoh:\n00:00\n04:32\n08:15\n12:40\n\n"
             "Boleh juga: 00:00 - Judul Lagu"
         )
-        self.timestamp_edit.setMaximumHeight(110)
-        mode_layout.addWidget(self.timestamp_edit)
+        self.timestamp_edit.setMaximumHeight(120)
+        box_layout.addWidget(self.timestamp_edit)
 
-        # Bagi rata
-        equal_row = QHBoxLayout()
-        equal_row.setSpacing(20)
-        for label_text, spin in [
-            ("Jumlah lagu", _spin_width(QSpinBox())),
-            ("Menit per lagu", _spin_width(QDoubleSpinBox())),
-        ]:
-            col = QVBoxLayout()
-            col.setSpacing(4)
-            col.addWidget(QLabel(label_text))
-            col.addWidget(spin)
-            equal_row.addLayout(col)
-            if label_text == "Jumlah lagu":
-                self.count_spin = spin
-            else:
-                self.minutes_spin = spin
-        equal_row.addStretch()
-        self.count_spin.setRange(2, 200)
-        self.count_spin.setValue(20)
-        self.minutes_spin.setRange(1, 60)
-        self.minutes_spin.setValue(5)
+        equal_grid = QGridLayout()
+        equal_grid.setHorizontalSpacing(16)
+        equal_grid.addWidget(QLabel("Jumlah lagu"), 0, 0)
+        equal_grid.addWidget(QLabel("Menit per lagu"), 0, 1)
+        self.count_combo = _combo(
+            [("10 lagu", 10), ("15 lagu", 15), ("20 lagu", 20), ("25 lagu", 25),
+             ("30 lagu", 30), ("40 lagu", 40)], current=20, width=170)
+        self.minutes_combo = _combo(
+            [("3 menit", 3.0), ("4 menit", 4.0), ("5 menit", 5.0),
+             ("6 menit", 6.0), ("10 menit", 10.0)], current=5.0, width=170)
+        equal_grid.addWidget(self.count_combo, 1, 0)
+        equal_grid.addWidget(self.minutes_combo, 1, 1)
         self.equal_widget = QWidget()
-        self.equal_widget.setLayout(equal_row)
-        mode_layout.addWidget(self.equal_widget)
+        self.equal_widget.setLayout(equal_grid)
+        box_layout.addWidget(self.equal_widget)
 
-        btn_detect = QPushButton("Deteksi Potongan")
-        btn_detect.setObjectName("primary")
-        btn_detect.clicked.connect(self.detect_segments)
-        mode_layout.addWidget(btn_detect)
-        layout.addWidget(mode_box)
-        self._update_mode_ui()
+        self.btn_detect = QPushButton("Deteksi Potongan")
+        self.btn_detect.setObjectName("primary")
+        self.btn_detect.clicked.connect(self.detect_segments)
+        box_layout.addWidget(self.btn_detect)
 
-        # --- Tabel hasil ---
-        section = QLabel("2.  Hasil potongan - klik nama / waktu untuk mengedit:")
-        section.setStyleSheet("font-weight: 600;")
-        layout.addWidget(section)
+        self.detect_status = QLabel("Belum dideteksi. Pilih file di halaman 1, lalu klik Deteksi Potongan.")
+        self.detect_status.setObjectName("muted")
+        self.detect_status.setWordWrap(True)
+        box_layout.addWidget(self.detect_status)
+        layout.addWidget(box)
+
+        layout.addWidget(QLabel("Hasil potongan - klik nama / waktu untuk mengedit:"))
         self.table = QTableWidget(0, 5)
         self.table.setHorizontalHeaderLabels(["No", "Nama", "Mulai", "Akhir", "Durasi"])
         self.table.setAlternatingRowColors(True)
@@ -319,61 +452,198 @@ class MainWindow(QMainWindow):
         self.table.setColumnWidth(3, 120)
         self.table.setColumnWidth(4, 120)
         layout.addWidget(self.table, stretch=1)
+        self._update_mode_ui()
+        return page
 
-        # --- Export ---
-        export_box = QGroupBox("3.  Export")
-        export_layout = QVBoxLayout(export_box)
-        export_layout.setSpacing(10)
+    # ---------- Halaman 3: Lokasi Simpan ----------
+    def _build_page3(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setSpacing(14)
+
+        box = QGroupBox("Lokasi penyimpanan")
+        box_layout = QVBoxLayout(box)
+        box_layout.setSpacing(12)
         out_row = QHBoxLayout()
-        out_row.setSpacing(10)
         out_row.addWidget(QLabel("Folder output:"))
         self.output_edit = QLineEdit(str(Path.home() / "Music" / "AudioSplitter"))
-        self.output_edit.setFixedHeight(34)
+        self.output_edit.setFixedHeight(38)
         out_row.addWidget(self.output_edit, stretch=1)
         btn_out = QPushButton("Pilih...")
-        btn_out.setFixedWidth(90)
+        btn_out.setFixedWidth(100)
         btn_out.clicked.connect(self.pick_output_dir)
         out_row.addWidget(btn_out)
-        out_row.addWidget(QLabel("Format:"))
+        box_layout.addLayout(out_row)
+
+        fmt_row = QHBoxLayout()
+        fmt_row.setSpacing(16)
+        fmt_row.addWidget(QLabel("Format:"))
         self.format_combo = QComboBox()
-        self.format_combo.setFixedHeight(34)
-        self.format_combo.setFixedWidth(96)
+        self.format_combo.setFixedHeight(38)
+        self.format_combo.setFixedWidth(130)
         self.format_combo.addItems(["mp3", "wav", "flac", "m4a"])
-        out_row.addWidget(self.format_combo)
-        export_layout.addLayout(out_row)
+        fmt_row.addWidget(self.format_combo)
+        fmt_row.addWidget(QLabel("Kualitas MP3:"))
+        self.bitrate_combo = _combo(
+            [("128 kbps", "128k"), ("192 kbps", "192k"), ("320 kbps", "320k")],
+            current="192k", width=130)
+        fmt_row.addWidget(self.bitrate_combo)
+        fmt_row.addStretch()
+        box_layout.addLayout(fmt_row)
+        layout.addWidget(box)
 
-        self.progress = QProgressBar()
-        self.progress.setVisible(False)
-        export_layout.addWidget(self.progress)
+        self.summary_label = QLabel("")
+        self.summary_label.setWordWrap(True)
+        layout.addWidget(self.summary_label)
 
-        btn_export = QPushButton("Export Semua Lagu")
-        btn_export.setObjectName("primary")
-        btn_export.clicked.connect(self.export_segments)
-        export_layout.addWidget(btn_export)
-        layout.addWidget(export_box)
+        preview_box = QGroupBox("Preview nama file hasil")
+        preview_layout = QVBoxLayout(preview_box)
+        self.preview_label = QLabel("-")
+        self.preview_label.setWordWrap(True)
+        preview_layout.addWidget(self.preview_label)
+        layout.addWidget(preview_box)
+        layout.addStretch()
+        return page
 
-        # --- Log ---
-        log_label = QLabel("Log:")
-        log_label.setObjectName("muted")
-        layout.addWidget(log_label)
-        self.log = QTextEdit()
-        self.log.setReadOnly(True)
-        self.log.setMaximumHeight(84)
-        layout.addWidget(self.log)
+    def _refresh_page3(self):
+        if not self.segments:
+            self.summary_label.setText("Belum ada potongan. Kembali ke halaman 2 dan klik Deteksi Potongan.")
+            self.preview_label.setText("-")
+            return
+        fmt = self.format_combo.currentText()
+        total = sum(s.duration for s in self.segments)
+        self.summary_label.setText(
+            f"{len(self.segments)} lagu  •  total durasi {format_time(total)}  •  "
+            f"format {fmt.upper()}  •  folder: {self.output_edit.text()}"
+        )
+        names = [f"{s.display_name()}.{fmt}" for s in self.segments[:6]]
+        extra = f"\n... dan {len(self.segments) - 6} file lagi" if len(self.segments) > 6 else ""
+        self.preview_label.setText("\n".join(names) + extra)
 
-        ok, msg = check_ffmpeg_available()
-        if ok:
-            self._log(f"ffmpeg OK: {msg}")
-        else:
-            self._log(f"PERINGATAN: {msg}")
+    # ---------- Halaman 4: Proses ----------
+    def _build_page4(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setSpacing(14)
+        layout.addStretch()
+
+        self.status_big = QLabel("Siap export")
+        self.status_big.setObjectName("statusBig")
+        self.status_big.setAlignment(Qt.AlignCenter)
+        layout.addWidget(self.status_big)
+
+        self.spinner_label = QLabel("")
+        self.spinner_label.setAlignment(Qt.AlignCenter)
+        self.spinner_label.setObjectName("muted")
+        layout.addWidget(self.spinner_label)
+
+        self.percent_label = QLabel("0%")
+        self.percent_label.setObjectName("bigPercent")
+        self.percent_label.setAlignment(Qt.AlignCenter)
+        layout.addWidget(self.percent_label)
+
+        self.big_progress = QProgressBar()
+        self.big_progress.setFixedHeight(26)
+        self.big_progress.setRange(0, 100)
+        self.big_progress.setValue(0)
+        layout.addWidget(self.big_progress)
+
+        self.current_file_label = QLabel("")
+        self.current_file_label.setAlignment(Qt.AlignCenter)
+        self.current_file_label.setObjectName("muted")
+        self.current_file_label.setWordWrap(True)
+        layout.addWidget(self.current_file_label)
+
+        self.btn_start_export = QPushButton("Mulai Export")
+        self.btn_start_export.setObjectName("primary")
+        self.btn_start_export.setMinimumHeight(48)
+        self.btn_start_export.clicked.connect(self.export_segments)
+        layout.addWidget(self.btn_start_export)
+
+        row = QHBoxLayout()
+        self.btn_open_folder = QPushButton("Buka Folder Hasil")
+        self.btn_open_folder.setEnabled(False)
+        self.btn_open_folder.clicked.connect(self._open_output_folder)
+        self.btn_again = QPushButton("Potong Lagu Lain")
+        self.btn_again.clicked.connect(self._reset_wizard)
+        row.addWidget(self.btn_open_folder, stretch=1)
+        row.addWidget(self.btn_again, stretch=1)
+        layout.addLayout(row)
+        layout.addStretch()
+        return page
+
+    # ---------- Navigasi wizard ----------
+    def _go_to_page(self, index):
+        self.current_page = index
+        self.stack.setCurrentIndex(index)
+        for i, lab in enumerate(self.step_labels):
+            if i < index:
+                lab.setObjectName("stepDone")
+                lab.setText(f"✓ {self.STEPS[i]}")
+            elif i == index:
+                lab.setObjectName("stepActive")
+                lab.setText(self.STEPS[i])
+            else:
+                lab.setObjectName("stepTodo")
+                lab.setText(self.STEPS[i])
+            lab.setStyleSheet("")  # paksa Qt baca ulang objectName
+        self.btn_back.setEnabled(index > 0)
+        self.btn_next.setVisible(index < 3)
+        self.btn_next.setText("Lanjut  ›" if index < 2 else "Ke Proses  ›")
+        if index == 2:
+            self._refresh_page3()
+        if index == 3:
+            self._refresh_page4_summary()
+
+    def _refresh_page4_summary(self):
+        if not self.segments:
+            self.status_big.setText("Belum ada potongan")
+            self.current_file_label.setText("Kembali ke halaman 2 dan klik Deteksi Potongan.")
+            self.btn_start_export.setEnabled(False)
+            return
+        self.btn_start_export.setEnabled(True)
+        self.status_big.setText(f"Siap export {len(self.segments)} lagu")
+        self.current_file_label.setText(
+            f"Format {self.format_combo.currentText().upper()}  •  ke {self.output_edit.text()}"
+        )
+
+    def _go_back(self):
+        if self.current_page > 0:
+            self._go_to_page(self.current_page - 1)
+
+    def _go_next(self):
+        if self.current_page == 0 and not self.input_path:
+            QMessageBox.warning(self, "Belum ada file", "Pilih file mix dulu di halaman 1.")
+            return
+        if self.current_page == 1 and not self.segments:
             QMessageBox.warning(
-                self, "ffmpeg tidak ditemukan",
-                "ffmpeg tidak ditemukan di komputer ini.\n\n"
-                "Aplikasi butuh ffmpeg untuk memotong audio. "
-                "Install ffmpeg dulu, atau letakkan ffmpeg.exe di folder ffmpeg/bin/.",
+                self, "Belum ada potongan",
+                "Klik 'Deteksi Potongan' dulu di halaman 2, baru lanjut.",
             )
+            return
+        if self.current_page == 2 and not self.output_edit.text().strip():
+            QMessageBox.warning(self, "Folder output kosong", "Pilih folder output dulu.")
+            return
+        if self.current_page < 3:
+            self._go_to_page(self.current_page + 1)
 
-    # --- drag & drop ---
+    def _reset_wizard(self):
+        self.input_path = None
+        self.duration = 0.0
+        self.audio_info = {}
+        self.segments = []
+        self.exported_results = []
+        self.table.setRowCount(0)
+        self.detect_status.setText("Belum dideteksi. Pilih file di halaman 1, lalu klik Deteksi Potongan.")
+        self.big_progress.setValue(0)
+        self.percent_label.setText("0%")
+        self.status_big.setText("Siap export")
+        self.btn_open_folder.setEnabled(False)
+        self.btn_start_export.setEnabled(True)
+        self._update_meta()
+        self._go_to_page(0)
+
+    # ---------- drag & drop ----------
     def dragEnterEvent(self, event):
         if event.mimeData().hasUrls():
             event.acceptProposedAction()
@@ -383,9 +653,13 @@ class MainWindow(QMainWindow):
         if urls:
             self.set_input_file(Path(urls[0].toLocalFile()))
 
-    # --- helpers ---
+    # ---------- helpers ----------
     def _log(self, text: str):
         self.log.append(text)
+
+    def _tick_spinner(self):
+        self._spin_dots = (self._spin_dots + 1) % 4
+        self.spinner_label.setText("Memproses" + "." * self._spin_dots)
 
     def _update_mode_ui(self):
         mode = self.mode_combo.currentIndex()
@@ -405,41 +679,49 @@ class MainWindow(QMainWindow):
         path = QFileDialog.getExistingDirectory(self, "Pilih folder output")
         if path:
             self.output_edit.setText(path)
+            self._refresh_page3()
+
+    def _open_output_folder(self):
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+
+        QDesktopServices.openUrl(QUrl.fromLocalFile(self.output_edit.text()))
 
     def set_input_file(self, path: Path):
         if not path.exists():
             QMessageBox.warning(self, "File tidak ada", str(path))
             return
         self.input_path = path
-        self.file_label.setText(f"File: {path.name}")
+        self.segments = []
+        self.table.setRowCount(0)
+        self.detect_status.setText("Belum dideteksi. Klik Deteksi Potongan di halaman 2.")
         try:
-            self.duration = get_duration(path)
-            self.info_label.setText(
-                f"Durasi: {format_time(self.duration)}  |  "
-                f"Ukuran: {path.stat().st_size / 1024 / 1024:.1f} MB"
-            )
+            self.audio_info = get_audio_info(path)
+            self.duration = self.audio_info["duration"]
+            self._update_meta()
             self._log(f"Dibuka: {path} ({format_time(self.duration)})")
         except Exception as exc:  # noqa: BLE001
             QMessageBox.warning(self, "Gagal membaca file", str(exc))
 
     def detect_segments(self):
         if not self.input_path:
-            QMessageBox.warning(self, "Belum ada file", "Pilih file mix dulu.")
+            QMessageBox.warning(self, "Belum ada file", "Pilih file mix dulu di halaman 1.")
             return
         mode = self.mode_combo.currentIndex()
+        self.detect_status.setText("Mendeteksi... (file 2 jam butuh waktu sebentar)")
+        QApplication.processEvents()
         try:
             if mode == 0:
-                self._log("Mendeteksi jeda sunyi... (ini butuh waktu untuk file 2 jam)")
-                QApplication.processEvents()
+                self._log("Mendeteksi jeda sunyi...")
                 silences = detect_silences(
                     self.input_path,
-                    noise_db=self.noise_spin.value(),
-                    min_duration=self.min_silence_spin.value(),
+                    noise_db=float(self.noise_combo.currentData()),
+                    min_duration=float(self.min_silence_combo.currentData()),
                 )
                 self._log(f"Ditemukan {len(silences)} jeda sunyi.")
                 self.segments = segments_from_silences(
                     self.duration, silences,
-                    min_track_length=float(self.min_track_spin.value()),
+                    min_track_length=float(self.min_track_combo.currentData()),
                 )
             elif mode == 1:
                 timestamps = parse_timestamp_list(self.timestamp_edit.toPlainText())
@@ -448,21 +730,25 @@ class MainWindow(QMainWindow):
                     return
                 self.segments = segments_from_timestamps(self.duration, timestamps)
             elif mode == 2:
-                self.segments = segments_equal(self.duration, count=self.count_spin.value())
+                self.segments = segments_equal(self.duration, count=int(self.count_combo.currentData()))
             else:
                 self.segments = segments_equal(
-                    self.duration, minutes_per_part=self.minutes_spin.value()
+                    self.duration, minutes_per_part=float(self.minutes_combo.currentData())
                 )
         except Exception as exc:  # noqa: BLE001
+            self.detect_status.setText(f"Gagal deteksi: {exc}")
             QMessageBox.warning(self, "Gagal deteksi", str(exc))
             return
 
         self._fill_table()
+        self.detect_status.setText(
+            f"Ditemukan {len(self.segments)} lagu. Cek tabel di bawah, edit kalau ada yang meleset, lalu klik Lanjut."
+        )
         self._log(f"Hasil: {len(self.segments)} lagu terdeteksi.")
         if mode == 0 and len(self.segments) <= 1:
             self._log(
-                "Tips: hanya 1 lagu terdeteksi. Coba naikkan ambang sunyi "
-                "(misal -30 dB) atau turunkan min. jeda, atau pakai mode timestamp manual."
+                "Tips: hanya 1 lagu terdeteksi. Coba ambang sunyi -30 dB atau "
+                "min. jeda lebih kecil, atau pakai mode timestamp manual."
             )
 
     def _fill_table(self):
@@ -490,7 +776,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Belum ada file", "Pilih file mix dulu.")
             return
         if self.table.rowCount() == 0:
-            QMessageBox.warning(self, "Belum ada potongan", "Klik 'Deteksi Potongan' dulu.")
+            QMessageBox.warning(self, "Belum ada potongan", "Klik 'Deteksi Potongan' dulu di halaman 2.")
             return
         try:
             segments = self._read_table_segments()
@@ -503,11 +789,17 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Folder output kosong", "Pilih folder output.")
             return
 
-        self.progress.setVisible(True)
-        self.progress.setMaximum(len(segments))
-        self.progress.setValue(0)
+        self._go_to_page(3)
+        self.status_big.setText("Mengexport...")
+        self.spinner_label.setText("Memproses")
+        self._spin_timer.start(400)
+        self.big_progress.setValue(0)
+        self.percent_label.setText("0%")
+        self.btn_start_export.setEnabled(False)
+        self.btn_open_folder.setEnabled(False)
         self.worker = ExportWorker(
-            self.input_path, segments, Path(output_dir), self.format_combo.currentText()
+            self.input_path, segments, Path(output_dir),
+            self.format_combo.currentText(), bitrate=self.bitrate_combo.currentData(),
         )
         self.worker.progress.connect(self._on_export_progress)
         self.worker.finished_ok.connect(self._on_export_done)
@@ -516,12 +808,22 @@ class MainWindow(QMainWindow):
         self._log(f"Mengexport {len(segments)} lagu ke {output_dir} ...")
 
     def _on_export_progress(self, i, total, name):
-        self.progress.setMaximum(total)
-        self.progress.setValue(i)
+        pct = int(i * 100 / total) if total else 100
+        self.big_progress.setValue(pct)
+        self.percent_label.setText(f"{pct}%")
+        self.current_file_label.setText(f"[{i}/{total}]  {name}")
         self._log(f"[{i}/{total}] {name}")
 
     def _on_export_done(self, results):
-        self.progress.setVisible(False)
+        self._spin_timer.stop()
+        self.spinner_label.setText("")
+        self.big_progress.setValue(100)
+        self.percent_label.setText("100%")
+        self.exported_results = results
+        self.status_big.setText(f"Selesai! {len(results)} lagu berhasil dibuat.")
+        self.current_file_label.setText(f"Disimpan di: {self.output_edit.text()}")
+        self.btn_open_folder.setEnabled(True)
+        self.btn_start_export.setEnabled(True)
         self._log(f"Selesai! {len(results)} file berhasil dibuat.")
         QMessageBox.information(
             self, "Selesai",
@@ -529,7 +831,11 @@ class MainWindow(QMainWindow):
         )
 
     def _on_export_failed(self, msg):
-        self.progress.setVisible(False)
+        self._spin_timer.stop()
+        self.spinner_label.setText("")
+        self.status_big.setText("Export gagal")
+        self.current_file_label.setText(msg)
+        self.btn_start_export.setEnabled(True)
         self._log(f"Gagal: {msg}")
         QMessageBox.warning(self, "Export gagal", msg)
 
