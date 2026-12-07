@@ -37,13 +37,19 @@ def _qapp():
 
 def test_main_window_terbangun_dan_semua_halaman_bisa_dibuka():
     _qapp()
-    from PySide6.QtWidgets import QPushButton
+    from PySide6.QtWidgets import QLabel, QPushButton
 
+    from app import __version__
     from app.gui import MainWindow
 
     win = MainWindow()
     try:
         win.show()
+        # Versi harus kelihatan di dalam aplikasi, supaya mudah dikenali.
+        assert f"v{__version__}" in win.windowTitle()
+        subtitle = win.findChild(QLabel, "subtitle")
+        assert subtitle is not None
+        assert f"v{__version__}" in subtitle.text()
         assert win.stack.count() == 4
         # Buka semua halaman satu per satu, pastikan tidak crash.
         for i in range(4):
