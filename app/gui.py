@@ -751,13 +751,16 @@ class MainWindow(QMainWindow):
         save_header = self.save_table.horizontalHeader()
         save_header.setSectionResizeMode(0, QHeaderView.Fixed)
         save_header.setSectionResizeMode(1, QHeaderView.Fixed)
-        save_header.setSectionResizeMode(2, QHeaderView.Stretch)
+        # Nama dibatasi 300px (Interactive), jangan Stretch: kalau Stretch,
+        # Nama menyedot semua sisa lebar dan kolom lain tidak kebagian.
+        save_header.setSectionResizeMode(2, QHeaderView.Interactive)
         save_header.setSectionResizeMode(3, QHeaderView.Fixed)
         save_header.setSectionResizeMode(4, QHeaderView.Fixed)
-        self.save_table.setColumnWidth(0, 64)
-        self.save_table.setColumnWidth(1, 56)
-        self.save_table.setColumnWidth(3, 110)
-        self.save_table.setColumnWidth(4, 170)
+        self.save_table.setColumnWidth(0, 56)
+        self.save_table.setColumnWidth(1, 48)
+        self.save_table.setColumnWidth(2, 300)
+        self.save_table.setColumnWidth(3, 90)
+        self.save_table.setColumnWidth(4, 104)
         self.save_table.itemChanged.connect(self._on_save_table_changed)
         self.save_table.doubleClicked.connect(lambda _: self._play_selected_preview())
         pick_layout.addWidget(self.save_table, stretch=1)
@@ -808,31 +811,59 @@ class MainWindow(QMainWindow):
         self.save_table.blockSignals(False)
 
     def _make_action_widget(self, row):
-        """Kolom Aksi per lagu: putar, berhenti, edit nama, hapus."""
+        """Kolom Aksi per lagu: 3 ikon saja - putar/stop, edit, hapus.
+
+        Ikon saja, tanpa kotak tombol besar: tombol biasa ikut stylesheet
+        aplikasi (min-height 38px, border membulat) sehingga di dalam
+        baris tabel 30px jadi numpuk dan terlihat seperti pil kosong.
+        Di sini min-height/padding ditimpa dan font ikon diperbesar.
+        """
         widget = QWidget()
         layout = QHBoxLayout(widget)
-        layout.setContentsMargins(2, 2, 2, 2)
-        layout.setSpacing(4)
+        layout.setContentsMargins(2, 1, 2, 1)
+        layout.setSpacing(2)
 
-        def small_btn(text, tip):
+        def icon_btn(text, tip):
             btn = QPushButton(text)
-            btn.setFixedSize(32, 28)
+            btn.setFlat(True)
+            btn.setFixedSize(28, 28)
             btn.setToolTip(tip)
+            font = btn.font()
+            font.setPointSize(13)
+            btn.setFont(font)
+            btn.setStyleSheet(
+                "QPushButton { min-height: 0px; min-width: 0px; padding: 0px;"
+                " border: none; background: transparent; color: #22d3ee; }"
+                "QPushButton:hover { background: #262b36; border-radius: 6px; }"
+            )
             return btn
 
-        btn_play = small_btn("▶", "Putar 15 detik pertama lagu ini")
-        btn_play.clicked.connect(lambda _=False, r=row: self._play_preview_row(r))
-        btn_stop = small_btn("■", "Berhenti memutar")
-        btn_stop.clicked.connect(self._stop_preview)
-        btn_edit = small_btn("✏", "Edit nama lagu")
+        # Satu tombol putar yang berubah jadi stop saat lagu itu diputar.
+        btn_toggle = icon_btn("▶", "Putar 15 detik pertama lagu ini")
+        btn_toggle.clicked.connect(lambda _=False, r=row: self._toggle_preview_row(r))
+        btn_edit = icon_btn("✏", "Edit nama lagu")
         btn_edit.clicked.connect(lambda _=False, r=row: self._edit_save_name(r))
-        btn_del = small_btn("✕", "Hapus lagu ini")
+        btn_del = icon_btn("✕", "Hapus lagu ini")
         btn_del.clicked.connect(lambda _=False, r=row: self._delete_save_row(r))
-        for btn in (btn_play, btn_stop, btn_edit, btn_del):
+        for btn in (btn_toggle, btn_edit, btn_del):
             layout.addWidget(btn)
         layout.addStretch()
-        self._save_action_buttons[row] = {"play": btn_play}
+        self._save_action_buttons[row] = {"toggle": btn_toggle}
         return widget
+
+    def _toggle_preview_row(self, row):
+        """Klik ikon putar: kalau lagu itu sedang diputar, berhenti."""
+        if getattr(self, "preview_row", None) == row:
+            self._stop_preview()
+        else:
+            self._play_preview_row(row)
+
+    def _set_preview_icons(self):
+        """Ikon putar jadi ■ di baris yang sedang diputar, ▶ di baris lain."""
+        for r, btns in getattr(self, "_save_action_buttons", {}).items():
+            playing = (r == getattr(self, "preview_row", None))
+            btns["toggle"].setText("■" if playing else "▶")
+            btns["toggle"].setToolTip("Berhenti memutar" if playing else "Putar 15 detik pertama lagu ini")
 
     def _delete_save_row(self, row):
         if 0 <= row < len(self.segments):
@@ -910,8 +941,7 @@ class MainWindow(QMainWindow):
             self._show_dialog("warning", "Tidak bisa diputar", str(exc))
             return
         self.preview_row = row
-        for r, btns in getattr(self, "_save_action_buttons", {}).items():
-            btns["play"].setEnabled(r != row)
+        self._set_preview_icons()
         self._preview_stop_timer = QTimer(self)
         self._preview_stop_timer.setSingleShot(True)
         self._preview_stop_timer.timeout.connect(self._stop_preview)
@@ -933,8 +963,7 @@ class MainWindow(QMainWindow):
         timer = getattr(self, "_preview_stop_timer", None)
         if timer is not None:
             timer.stop()
-        for btns in getattr(self, "_save_action_buttons", {}).values():
-            btns["play"].setEnabled(True)
+        self._set_preview_icons()
 
     def _get_export_segments(self) -> list[Segment]:
         """Hanya lagu yang dicentang di halaman 3 yang ikut di-export."""
