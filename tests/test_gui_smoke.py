@@ -75,3 +75,106 @@ def test_youtube_dialog_terbangun():
         assert dlg.btn_download is not None
     finally:
         dlg.close()
+
+
+def _click_dialog_button(text):
+    """Klik tombol ModernDialog yang sedang tampil (dipakai dari QTimer)."""
+    from PySide6.QtWidgets import QApplication, QPushButton
+
+    for w in QApplication.topLevelWidgets():
+        if w.__class__.__name__ == "ModernDialog":
+            for b in w.findChildren(QPushButton):
+                if b.text() == text:
+                    b.click()
+                    return True
+    return False
+
+
+class _StubWorker:
+    """Pengganti ExportWorker yang 'sedang jalan' untuk tes closeEvent."""
+
+    def __init__(self):
+        self.stop_requested = False
+
+    def isRunning(self):  # noqa: N802 - nama Qt
+        return True
+
+    def request_stop(self):
+        self.stop_requested = True
+
+    def wait(self, ms):  # noqa: ARG002
+        return True
+
+    def terminate(self):
+        pass
+
+
+def test_close_tanpa_proses_langsung_tutup():
+    _qapp()
+    from app.gui import MainWindow
+
+    win = MainWindow()
+    win.show()
+    assert win.close()
+    assert not win.isVisible()
+
+
+def test_close_saat_export_minta_konfirmasi():
+    _qapp()
+    from PySide6.QtCore import QTimer
+
+    from app.gui import MainWindow
+
+    win = MainWindow()
+    win.show()
+    stub = _StubWorker()
+    win.worker = stub
+    # Pilih "Tetap di Sini": aplikasi tidak boleh tertutup.
+    QTimer.singleShot(150, lambda: _click_dialog_button("Tetap di Sini"))
+    assert not win.close()
+    assert win.isVisible()
+    assert not stub.stop_requested
+    # Pilih "Tutup & Batalkan": aplikasi tutup dan worker diminta berhenti.
+    QTimer.singleShot(150, lambda: _click_dialog_button("Tutup & Batalkan"))
+    assert win.close()
+    assert not win.isVisible()
+    assert stub.stop_requested
+
+
+def test_tombol_aksi_ada_empat_termasuk_pecah():
+    _qapp()
+    from PySide6.QtWidgets import QPushButton
+
+    from app.gui import MainWindow
+    from app.splitter import Segment
+
+    win = MainWindow()
+    try:
+        win.show()
+        win.segments = [Segment(1, 0.0, 60.0), Segment(2, 60.0, 120.0)]
+        win._fill_save_table()
+        widget = win.save_table.cellWidget(0, 4)
+        assert widget is not None
+        texts = {b.text() for b in widget.findChildren(QPushButton)}
+        assert texts == {"▶", "✂", "✏", "✕"}
+    finally:
+        win.close()
+
+
+def test_close_saat_belum_export_minta_konfirmasi():
+    _qapp()
+    from PySide6.QtCore import QTimer
+
+    from app.gui import MainWindow
+    from app.splitter import Segment
+
+    win = MainWindow()
+    win.show()
+    win.segments = [Segment(1, 0.0, 10.0)]
+    win._dirty = True
+    QTimer.singleShot(150, lambda: _click_dialog_button("Tetap di Sini"))
+    assert not win.close()
+    assert win.isVisible()
+    QTimer.singleShot(150, lambda: _click_dialog_button("Tutup Saja"))
+    assert win.close()
+    assert not win.isVisible()
