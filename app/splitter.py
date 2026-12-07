@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from .ffmpeg_utils import find_ffmpeg, format_time, get_duration
+from .ffmpeg_utils import find_ffmpeg, format_time, get_duration, no_window_kwargs
 
 
 @dataclass
@@ -133,7 +133,9 @@ def export_segment(
         *codec_args,
         str(output_path),
     ]
-    result = subprocess.run(cmd, capture_output=True, text=True, timeout=3600)
+    result = subprocess.run(
+        cmd, capture_output=True, text=True, timeout=3600, **no_window_kwargs()
+    )
     if result.returncode != 0:
         raise RuntimeError(
             f"Gagal export {segment.display_name()}: {result.stderr[-500:]}"
