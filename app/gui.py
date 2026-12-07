@@ -186,8 +186,10 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("AudioSplitter - Potong Mix Jadi Lagu Satuan")
-        self.resize(1020, 800)
-        self.setMinimumSize(920, 700)
+        # Window bisa diubah ukurannya bebas, dan bisa dikecilkan sampai
+        # 720x540. Sebelumnya minimum 920x700, jadi terasa tidak bisa dikecilkan.
+        self.resize(940, 700)
+        self.setMinimumSize(720, 540)
         self.setAcceptDrops(True)
         self.setStyleSheet(STYLE)
 
@@ -525,7 +527,10 @@ class MainWindow(QMainWindow):
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setSpacing(14)
-        layout.addStretch()
+        # Jangan pakai stretch di atas: itu yang membuat halaman 4 terlihat
+        # kosong melompong saat window dimaksimalkan. Isi menempel ke atas,
+        # sisa ruang kosong hanya di bawah.
+        layout.addSpacing(24)
 
         self.status_big = QLabel("Siap export")
         self.status_big.setObjectName("statusBig")
