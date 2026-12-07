@@ -79,14 +79,27 @@ QLabel#title { font-size: 18pt; font-weight: 700; color: #ffffff; }
 QLabel#subtitle { color: #8b93a5; font-size: 9pt; }
 QLabel#bigPercent { font-size: 32pt; font-weight: 700; color: #22d3ee; }
 QLabel#statusBig { font-size: 13pt; font-weight: 700; color: #f8fafc; }
-QLabel#stepActive { color: #22d3ee; font-weight: 700; }
-QLabel#stepDone { color: #2dd4bf; font-weight: 700; }
-QLabel#stepTodo { color: #5b6474; }
+/* Stepper: tiap langkah adalah pill yang melebar sama rata sampai
+   pojok kanan. Aktif = gradasi teal-ungu + teks putih, selesai =
+   teal dengan centang, belum = abu gelap. Jadi jelas di langkah berapa. */
+QLabel#stepActive {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #0d9488, stop:1 #6366f1);
+    color: white; font-weight: 700; border-radius: 8px; padding: 8px 10px;
+}
+QLabel#stepDone {
+    background: #0f2a33; color: #2dd4bf; font-weight: 700;
+    border: 1px solid #2dd4bf; border-radius: 8px; padding: 8px 10px;
+}
+QLabel#stepTodo {
+    background: #1c2029; color: #8b93a5;
+    border: 1px solid #262b36; border-radius: 8px; padding: 8px 10px;
+}
 QFrame#dropZone { background: #171a21; border: 2px dashed #22d3ee; border-radius: 12px; }
 /* Pembeda zona: header kartu gelap + garis bawah, body latar paling
    gelap, footer sedikit lebih terang + garis atas. Sebelumnya ketiganya
    satu latar #0e1015 yang sama, jadi mata tidak tahu harus fokus ke mana. */
 QFrame#appHeader { background: #171a21; border: none; border-bottom: 1px solid #2e3442; border-radius: 0; }
+QFrame#stepperBar { background: #0e1015; border: none; border-bottom: 1px solid #262b36; border-radius: 0; }
 QFrame#appFooter { background: #12161f; border: none; border-top: 1px solid #2e3442; border-radius: 0; }
 QFrame#card { background: #171a21; border: 1px solid #262b36; border-radius: 12px; }
 QPushButton {
@@ -341,7 +354,7 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
-        # HEADER: frame sendiri, latar kartu gelap + garis bawah.
+        # HEADER: hanya judul + keterangan aplikasi.
         header = QFrame()
         header.setObjectName("appHeader")
         header_layout = QVBoxLayout(header)
@@ -353,22 +366,28 @@ class MainWindow(QMainWindow):
         subtitle = QLabel("Potong file mix jadi lagu per lagu  •  MP3 / WAV / FLAC / M4A")
         subtitle.setObjectName("subtitle")
         header_layout.addWidget(subtitle)
+        layout.addWidget(header)
 
-        stepper_row = QHBoxLayout()
-        stepper_row.setSpacing(8)
+        # STEPPER: bar sendiri di bawah header, latar berbeda + garis
+        # bawah, supaya tidak nyatu dengan judul/keterangan. Pill-nya
+        # melebar sama rata sampai pojok kanan.
+        stepper_bar = QFrame()
+        stepper_bar.setObjectName("stepperBar")
+        stepper_layout = QHBoxLayout(stepper_bar)
+        stepper_layout.setContentsMargins(16, 10, 16, 10)
+        stepper_layout.setSpacing(6)
         self.step_labels: list[QLabel] = []
         for i, name in enumerate(self.STEPS):
             lab = QLabel(name)
             lab.setObjectName("stepTodo")
+            lab.setAlignment(Qt.AlignCenter)
             self.step_labels.append(lab)
-            stepper_row.addWidget(lab)
+            stepper_layout.addWidget(lab, stretch=1)
             if i < len(self.STEPS) - 1:
                 arrow = QLabel("›")
                 arrow.setObjectName("muted")
-                stepper_row.addWidget(arrow)
-        stepper_row.addStretch()
-        header_layout.addLayout(stepper_row)
-        layout.addWidget(header)
+                stepper_layout.addWidget(arrow)
+        layout.addWidget(stepper_bar)
 
         # BODY: area kerja wizard, latar paling gelap, dengan margin.
         body = QWidget()
