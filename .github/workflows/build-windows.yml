@@ -49,16 +49,25 @@ jobs:
         run: |
           pyinstaller --noconfirm --clean --windowed --onefile --name AudioSplitter --collect-all yt_dlp --icon "app/icon.ico" --add-data "app/icon.png;." --add-binary "ffmpeg/bin/ffmpeg.exe;." --add-binary "ffmpeg/bin/ffprobe.exe;." --add-binary "ffmpeg/bin/ffplay.exe;." main.py
 
+      # Nama file rilis ditambah versi tag, misal AudioSplitter-v0.3.1.exe,
+      # supaya dari nama filenya langsung ketahuan ini versi berapa.
+      - name: Rename EXE with version tag
+        shell: pwsh
+        run: |
+          if ("${{ github.ref_type }}" -eq "tag") {
+            Rename-Item dist/AudioSplitter.exe "AudioSplitter-${{ github.ref_name }}.exe"
+          }
+
       - name: Upload EXE artifact
         uses: actions/upload-artifact@v4
         with:
           name: AudioSplitter-Windows
-          path: dist/AudioSplitter.exe
+          path: dist/*.exe
           if-no-files-found: error
 
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/AudioSplitter.exe
+          files: dist/*.exe
           generate_release_notes: true
