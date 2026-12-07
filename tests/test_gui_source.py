@@ -13,7 +13,7 @@ GUI = Path(__file__).resolve().parent.parent / "app" / "gui.py"
 
 def test_addlayout_tanpa_alignment():
     # QBoxLayout.addLayout(layout, stretch) tidak menerima keyword alignment.
-    src = GUI.read_text()
+    src = GUI.read_text(encoding="utf-8")
     bad = [
         line.strip()
         for line in src.splitlines()
@@ -24,6 +24,6 @@ def test_addlayout_tanpa_alignment():
 
 def test_tidak_ada_spinbox():
     # Spinbox tidak tampil benar di build Windows, semua angka pakai combo.
-    src = GUI.read_text()
+    src = GUI.read_text(encoding="utf-8")
     assert "QSpinBox(" not in src
     assert "QDoubleSpinBox(" not in src
