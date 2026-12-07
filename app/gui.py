@@ -62,6 +62,7 @@ from .ffmpeg_utils import (
 from .splitter import (
     Segment,
     export_all,
+    resplit_segment,
     segments_from_cut_points,
     segments_equal,
     segments_from_silences,
@@ -182,6 +183,11 @@ class ExportWorker(QThread):
         self.output_dir = output_dir
         self.output_format = output_format
         self.bitrate = bitrate
+        self._stop_requested = False
+
+    def request_stop(self):
+        """Minta export berhenti; ffmpeg yang sedang jalan dimatikan."""
+        self._stop_requested = True
 
     def run(self):
         try:
@@ -191,6 +197,7 @@ class ExportWorker(QThread):
             results = export_all(
                 self.input_path, self.segments, self.output_dir,
                 self.output_format, bitrate=self.bitrate, on_progress=_cb,
+                stop_check=lambda: self._stop_requested,
             )
             self.finished_ok.emit([str(p) for p in results])
         except Exception as exc:  # noqa: BLE001
@@ -357,11 +364,13 @@ class ModernDialog(QDialog):
         "info": ("i", "#22d3ee"),
     }
 
-    def __init__(self, parent, kind, title, message, secondary_text=None):
+    def __init__(self, parent, kind, title, message, secondary_text=None,
+                 primary_text="OK"):
         super().__init__(parent)
         self.kind = kind
         self.secondary_text = secondary_text
         self.secondary_clicked = False
+        self.primary_text = primary_text
         self._drag_pos = None
         symbol, color = self.KINDS.get(kind, self.KINDS["info"])
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.Dialog)
@@ -432,7 +441,7 @@ class ModernDialog(QDialog):
             btn_secondary.setObjectName("secondary")
             btn_secondary.clicked.connect(self._on_secondary)
             btn_row.addWidget(btn_secondary, stretch=1)
-        btn_ok = QPushButton("OK")
+        btn_ok = QPushButton(self.primary_text)
         btn_ok.setObjectName("primary")
         btn_ok.setDefault(True)
         btn_ok.clicked.connect(self.accept)
@@ -460,9 +469,11 @@ class ModernDialog(QDialog):
         super().mouseReleaseEvent(event)
 
 
-def show_dialog(parent, kind, title, message, secondary_text=None):
+def show_dialog(parent, kind, title, message, secondary_text=None,
+                primary_text="OK"):
     """Tampilkan ModernDialog, kembalikan True kalau tombol kedua diklik."""
-    dialog = ModernDialog(parent, kind, title, message, secondary_text)
+    dialog = ModernDialog(parent, kind, title, message, secondary_text,
+                          primary_text)
     dialog.exec()
     return dialog.secondary_clicked
 
@@ -507,6 +518,11 @@ class MainWindow(QMainWindow):
         self.preview_row = None
         self._save_action_buttons = {}
         self.exported_results: list[str] = []
+        # _closing: aplikasi sedang ditutup (jangan tampilkan dialog gagal
+        # export saat worker yang dibatalkan melapor). _dirty: sudah ada
+        # hasil deteksi yang belum di-export (rugi kalau tertutup).
+        self._closing = False
+        self._dirty = False
         self.current_page = 0
         self._spin_timer = QTimer(self)
         self._spin_timer.timeout.connect(self._tick_spinner)
@@ -975,7 +991,7 @@ class MainWindow(QMainWindow):
         self.save_table.setColumnWidth(0, 60)
         self.save_table.setColumnWidth(1, 50)
         self.save_table.setColumnWidth(3, 110)
-        self.save_table.setColumnWidth(4, 190)
+        self.save_table.setColumnWidth(4, 250)
         self.save_table.itemChanged.connect(self._on_save_table_changed)
         self.save_table.doubleClicked.connect(lambda _: self._play_selected_preview())
         pick_layout.addWidget(self.save_table, stretch=1)
@@ -1026,7 +1042,8 @@ class MainWindow(QMainWindow):
         self.save_table.blockSignals(False)
 
     def _make_action_widget(self, row):
-        """Kolom Aksi per lagu: 3 ikon saja - putar/stop, edit, hapus.
+        """Kolom Aksi per lagu: 4 ikon saja - putar/stop, pecah lagi,
+        edit, hapus.
 
         Ikon saja, tanpa kotak tombol besar: tombol biasa ikut stylesheet
         aplikasi (min-height 38px, border membulat) sehingga di dalam
@@ -1057,11 +1074,13 @@ class MainWindow(QMainWindow):
         # Satu tombol putar yang berubah jadi stop saat lagu itu diputar.
         btn_toggle = icon_btn("▶", "Putar 15 detik pertama lagu ini")
         btn_toggle.clicked.connect(lambda _=False, r=row: self._toggle_preview_row(r))
+        btn_split = icon_btn("✂", "Pecah lagi lagu ini (deteksi ulang di bagian ini)")
+        btn_split.clicked.connect(lambda _=False, r=row: self._resplit_row(r))
         btn_edit = icon_btn("✏", "Edit nama lagu")
         btn_edit.clicked.connect(lambda _=False, r=row: self._edit_save_name(r))
         btn_del = icon_btn("✕", "Hapus lagu ini")
         btn_del.clicked.connect(lambda _=False, r=row: self._delete_save_row(r))
-        for btn in (btn_toggle, btn_edit, btn_del):
+        for btn in (btn_toggle, btn_split, btn_edit, btn_del):
             layout.addWidget(btn)
         self._save_action_buttons[row] = {"toggle": btn_toggle}
         return widget
@@ -1086,6 +1105,72 @@ class MainWindow(QMainWindow):
             self._fill_table()
             self._refresh_page3()
             self._log("Dihapus 1 lagu dari daftar.")
+
+    def _resplit_row(self, row):
+        """Pecah ulang satu lagu yang kecurigaan masih berisi beberapa lagu.
+
+        Contoh: satu baris 27 menit sendiri di antara lagu 3-9 menit.
+        Deteksi ulang (mode lembah volume, karena segmen yang miss biasanya
+        mix DJ tanpa jeda sunyi) hanya di rentang lagu itu, jadi cepat dan
+        tidak mengulang deteksi seluruh file.
+        """
+        if row < 0 or row >= len(self.segments) or not self.input_path:
+            return
+        seg = self.segments[row]
+        if seg.duration < 60:
+            self._show_dialog(
+                "info", "Terlalu pendek",
+                f"'{seg.label}' cuma {format_time(seg.duration)}, "
+                "terlalu pendek untuk dipecah lagi.",
+            )
+            return
+        self._resplit_row_index = row
+        self._show_process_overlay(f"Memecah '{seg.label}'...")
+        QTimer.singleShot(80, self._do_resplit_row)
+
+    def _do_resplit_row(self):
+        row = getattr(self, "_resplit_row_index", -1)
+        if row < 0 or row >= len(self.segments):
+            self._hide_process_overlay()
+            return
+        seg = self.segments[row]
+        min_track = float(self.valley_track_combo.currentData())
+        try:
+            valleys = detect_volume_valleys(
+                self.input_path,
+                min_track_length=min_track,
+                prominence_db=float(self.valley_combo.currentData()),
+                start=seg.start,
+                end=seg.end,
+            )
+        except Exception as exc:  # noqa: BLE001
+            self._hide_process_overlay()
+            self._show_dialog("warning", "Gagal memecah", str(exc))
+            return
+        self._hide_process_overlay()
+        new_segments = resplit_segment(
+            self.segments, row, valleys, min_track_length=min_track,
+        )
+        if new_segments is self.segments:
+            self._show_dialog(
+                "info", "Tidak ada potongan baru",
+                f"Tidak ditemukan potongan tambahan di '{seg.label}' "
+                f"({format_time(seg.duration)}).\n\n"
+                "Coba sensitivitas Tinggi (2 dB) di halaman 2, atau pecah "
+                "manual pakai mode timestamp.",
+            )
+            return
+        n_new = len(new_segments) - len(self.segments)
+        self.segments = new_segments
+        self._dirty = True
+        self._fill_table()
+        self._refresh_page3()
+        self._log(f"'{seg.label}' dipecah jadi {n_new + 1} lagu.")
+        self._show_dialog(
+            "success", "Berhasil dipecah",
+            f"'{seg.label}' ternyata berisi {n_new + 1} lagu.\n"
+            f"Total sekarang {len(self.segments)} lagu.",
+        )
 
     def _edit_save_name(self, row):
         if not (0 <= row < len(self.segments)):
@@ -1354,6 +1439,7 @@ class MainWindow(QMainWindow):
         self.audio_info = {}
         self.segments = []
         self.exported_results = []
+        self._dirty = False
         self.table.setRowCount(0)
         if hasattr(self, "save_table"):
             self.save_table.setRowCount(0)
@@ -1377,8 +1463,57 @@ class MainWindow(QMainWindow):
             self.set_input_file(Path(urls[0].toLocalFile()))
 
     # ---------- helpers ----------
-    def _show_dialog(self, kind, title, message, secondary_text=None):
-        return show_dialog(self, kind, title, message, secondary_text)
+    def _show_dialog(self, kind, title, message, secondary_text=None,
+                     primary_text="OK"):
+        return show_dialog(self, kind, title, message, secondary_text,
+                           primary_text)
+
+    def closeEvent(self, event):
+        """Konfirmasi sebelum menutup, supaya tidak sengaja kepencet.
+
+        - Export sedang jalan: menutup akan membatalkan export dan
+          mematikan ffmpeg (tanpa ini ffmpeg terus jalan sendiri di
+          belakang dan CPU 100%).
+        - Sudah ada hasil deteksi tapi belum di-export: menutup akan
+          membuang hasil deteksi, harus deteksi ulang.
+        - Selain itu (tidak ada proses / tidak ada hasil): langsung tutup.
+        Preview yang sedang diputar selalu dimatikan saat menutup.
+        """
+        if self.worker is not None and self.worker.isRunning():
+            tutup = self._show_dialog(
+                "warning", "Export sedang berjalan",
+                "Menutup aplikasi akan membatalkan export dan mematikan "
+                "ffmpeg. Lagu yang belum selesai tidak akan tersimpan.\n\n"
+                "Yakin mau menutup?",
+                secondary_text="Tutup & Batalkan",
+                primary_text="Tetap di Sini",
+            )
+            if not tutup:
+                event.ignore()
+                return
+            self._closing = True
+            self.worker.request_stop()
+            self.worker.wait(5000)
+            if self.worker.isRunning():
+                self.worker.terminate()
+                self.worker.wait(2000)
+            self._stop_preview()
+            event.accept()
+            return
+        if self._dirty and self.segments:
+            tutup = self._show_dialog(
+                "warning", "Belum di-export",
+                f"Kamu sudah mendeteksi {len(self.segments)} lagu tapi "
+                "belum export. Menutup akan membuang hasil deteksi dan "
+                "kamu harus deteksi ulang.\n\nYakin mau menutup?",
+                secondary_text="Tutup Saja",
+                primary_text="Tetap di Sini",
+            )
+            if not tutup:
+                event.ignore()
+                return
+        self._stop_preview()
+        event.accept()
 
     def _log(self, text: str):
         self.log.append(text)
@@ -1428,6 +1563,7 @@ class MainWindow(QMainWindow):
             return
         self.input_path = path
         self.segments = []
+        self._dirty = False
         self.table.setRowCount(0)
         self.detect_status.setText("Belum dideteksi. Klik Deteksi Potongan di halaman 2.")
         try:
@@ -1499,6 +1635,7 @@ class MainWindow(QMainWindow):
 
         try:
             self._fill_table()
+            self._dirty = True
             self.detect_status.setText(
                 f"Ditemukan {len(self.segments)} lagu. Cek tabel di bawah, edit kalau ada yang meleset, lalu klik Lanjut."
             )
@@ -1593,6 +1730,7 @@ class MainWindow(QMainWindow):
         self.big_progress.setValue(100)
         self.percent_label.setText("100%")
         self.exported_results = results
+        self._dirty = False
         self.status_big.setText(f"Selesai! {len(results)} lagu berhasil dibuat.")
         self.current_file_label.setText(f"Disimpan di: {self.output_edit.text()}")
         self.btn_open_folder.setEnabled(True)
@@ -1612,6 +1750,10 @@ class MainWindow(QMainWindow):
         self.current_file_label.setText(msg)
         self.btn_start_export.setEnabled(True)
         self._log(f"Gagal: {msg}")
+        # Kalau gagal karena user membatalkan lewat konfirmasi tutup,
+        # jangan tampilkan dialog error lagi (aplikasi sedang ditutup).
+        if self._closing or msg == "Export dibatalkan":
+            return
         self._show_dialog("error", "Export gagal", msg)
 
 
