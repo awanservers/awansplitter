@@ -243,6 +243,11 @@ def test_pecah_ulang_segmen_dan_urungkan(tmp_path):
         poll2.stop()
         assert [(s.start, s.end) for s in win.segments] == [(0.0, 200.0)]
     finally:
+        # Resplit menyalakan _dirty; tanpa reset ini win.close() membuka
+        # dialog modal "Belum di-export" yang menunggu klik selamanya
+        # di CI (penyebab build v0.3.12 macet 20+ menit di step tes).
+        win._dirty = False
+        win.segments = []
         win.close()
 
 
