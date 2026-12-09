@@ -8,8 +8,10 @@ import pytest
 from app.ffmpeg_utils import (
     build_preview_command,
     detect_volume_valleys,
+    find_ffmpeg,
     format_time,
     get_audio_info,
+    get_duration,
     get_rms_series,
     parse_timestamp,
     parse_timestamp_list,
@@ -302,6 +304,49 @@ def test_run_cancellable_bisa_dibatalkan():
             stop_check=lambda: time.monotonic() - mulai > 0.3,
         )
     assert time.monotonic() - mulai < 10
+
+
+@pytest.mark.ffmpeg
+def test_export_file_panjang(tmp_path):
+    """Export dari file panjang (10 menit) harus selesai, tidak menggantung.
+
+    Bug 'export stuck di 20%' (v0.3.9/v0.3.10) hanya muncul di file
+    panjang: stderr ffmpeg menumpuk sampai pipe penuh. Tes file pendek
+    tidak akan pernah menangkapnya, jadi tes ini sengaja memakai file
+    10 menit dan segmen di awal/tengah/akhir. Guard timeout supaya
+    regresi gagal sebagai tes, bukan menggantungkan CI selamanya.
+    """
+    import threading
+
+    src = tmp_path / "mix-panjang.wav"
+    subprocess.run(
+        [find_ffmpeg(), "-y", "-f", "lavfi",
+         "-i", "sine=frequency=440:sample_rate=8000",
+         "-t", "600", "-ac", "1", str(src)],
+        check=True, capture_output=True,
+    )
+    segments = [
+        Segment(1, 0.0, 60.0),
+        Segment(2, 300.0, 360.0),
+        Segment(3, 540.0, 600.0),
+    ]
+    hasil = {}
+
+    def _jalan():
+        try:
+            hasil["files"] = export_all(src, segments, tmp_path / "hasil")
+        except Exception as e:  # noqa: BLE001 - diteruskan ke assert di bawah
+            hasil["error"] = e
+
+    t = threading.Thread(target=_jalan, daemon=True)
+    t.start()
+    t.join(timeout=180)
+    assert not t.is_alive(), "export file panjang menggantung (deadlock pipe?)"
+    assert "error" not in hasil, hasil.get("error")
+    assert len(hasil["files"]) == 3
+    for f in hasil["files"]:
+        assert f.exists() and f.stat().st_size > 0
+        assert abs(get_duration(f) - 60.0) < 2.0
 
 
 @pytest.mark.ffmpeg
