@@ -1,7 +1,9 @@
 """Logika pemotongan: dari durasi + jeda/timestamp -> daftar segmen -> export."""
 from __future__ import annotations
 
+import shutil
 import subprocess
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -137,10 +139,75 @@ def segments_equal(
     return _make_segments(boundaries, duration)
 
 
+def segments_whole(duration: float, name: str = "") -> list[Segment]:
+    """Mode tanpa potong: seluruh file jadi satu segmen utuh.
+
+    Dipakai untuk lagu yang didownload/dipilih dan mau disimpan apa
+    adanya, tanpa dipotong. Export-nya menyalin file (lihat
+    `copy_whole` di export_segment), bukan re-encode.
+    """
+    return [Segment(index=1, start=0.0, end=duration, name=name)]
+
+
 def _safe_filename(name: str) -> str:
     bad = '<>:"/\\|?*'
     cleaned = "".join("_" if c in bad else c for c in name).strip()
     return cleaned or "Lagu"
+
+
+def _run_cancellable(
+    cmd: list[str],
+    stop_check: Callable[[], bool] | None = None,
+) -> tuple[int, str]:
+    """Jalankan perintah, bisa dibatalkan lewat `stop_check`.
+
+    Mengembalikan (returncode, ekor stderr). Kalau stop_check
+    mengembalikan True, proses dimatikan dan
+    RuntimeError("Export dibatalkan") dilempar.
+
+    stderr WAJIB dibaca terus selama proses jalan (di thread terpisah).
+    ffmpeg menulis status ke stderr tanpa henti; kalau pipe-nya tidak
+    dikuras, buffer pipe penuh, ffmpeg berhenti menulis dan tidak
+    pernah selesai, sementara kita menunggu selamanya di poll loop.
+    Itulah bug "export stuck di 20%" v0.3.9/v0.3.10: poll loop lama
+    tidak pernah membaca stderr sampai proses selesai.
+    """
+    proc = subprocess.Popen(
+        cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE, text=True, **no_window_kwargs(),
+    )
+    tail: list[str] = []
+    tail_len = 0
+
+    def _drain_stderr() -> None:
+        nonlocal tail_len
+        assert proc.stderr is not None
+        for chunk in proc.stderr:
+            tail.append(chunk)
+            tail_len += len(chunk)
+            # Simpan ekornya saja (untuk pesan error), buang yang lama.
+            while tail_len > 65536 and len(tail) > 1:
+                tail_len -= len(tail.pop(0))
+
+    drainer = threading.Thread(target=_drain_stderr, daemon=True)
+    drainer.start()
+    try:
+        while proc.poll() is None:
+            if stop_check is not None and stop_check():
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=5)
+                raise RuntimeError("Export dibatalkan")
+            time.sleep(0.05)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5)
+    drainer.join(timeout=5)
+    return proc.returncode, "".join(tail)
 
 
 def export_segment(
@@ -150,6 +217,7 @@ def export_segment(
     output_format: str = "mp3",
     bitrate: str = "192k",
     stop_check: Callable[[], bool] | None = None,
+    copy_whole: bool = False,
 ) -> Path:
     """Export satu segmen. Re-encode supaya titik potong akurat per detik.
 
@@ -160,10 +228,34 @@ def export_segment(
     True, ffmpeg dimatikan dan RuntimeError("Export dibatalkan") dilempar.
     Tanpa ini, menutup aplikasi saat export jalan akan meninggalkan ffmpeg
     yang terus berjalan sendiri di belakang (CPU 100%).
+
+    `copy_whole` (mode tanpa potong): file disalin apa adanya, tanpa
+    re-encode, nama + ekstensi asli dipertahankan (nama boleh diedit
+    user di halaman 3). Kualitas persis sama seperti file sumber.
     """
-    ffmpeg = find_ffmpeg()
+    input_path = Path(input_path)
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
+
+    if copy_whole:
+        if stop_check is not None and stop_check():
+            raise RuntimeError("Export dibatalkan")
+        suffix = input_path.suffix or ".mp3"
+        stem = segment.label
+        if stem.lower().endswith(suffix.lower()):
+            stem = stem[: -len(suffix)]
+        output_path = output_dir / f"{_safe_filename(stem)}{suffix}"
+        # Folder output = folder sumber dan nama sama: file sudah di
+        # tempatnya, tidak perlu (dan tidak boleh) menyalin ke diri sendiri.
+        try:
+            same_file = output_path.resolve() == input_path.resolve()
+        except OSError:
+            same_file = False
+        if not same_file:
+            shutil.copyfile(input_path, output_path)
+        return output_path
+
+    ffmpeg = find_ffmpeg()
     ext = output_format.lower().lstrip(".")
     filename = f"{segment.display_name()}.{ext}"
     output_path = output_dir / _safe_filename(filename)
@@ -179,31 +271,13 @@ def export_segment(
         output_path = output_path.with_suffix(".mp3")
 
     cmd = [
-        ffmpeg, "-y", "-i", str(input_path),
+        ffmpeg, "-y", "-nostats", "-i", str(input_path),
         "-ss", f"{segment.start:.3f}", "-to", f"{segment.end:.3f}",
         *codec_args,
         str(output_path),
     ]
-    proc = subprocess.Popen(
-        cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        text=True, **no_window_kwargs(),
-    )
-    try:
-        while proc.poll() is None:
-            if stop_check is not None and stop_check():
-                proc.terminate()
-                try:
-                    proc.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait(timeout=5)
-                raise RuntimeError("Export dibatalkan")
-            time.sleep(0.05)
-    finally:
-        if proc.poll() is None:
-            proc.kill()
-    _, stderr = proc.communicate()
-    if proc.returncode != 0:
+    returncode, stderr = _run_cancellable(cmd, stop_check=stop_check)
+    if returncode != 0:
         raise RuntimeError(
             f"Gagal export {segment.display_name()}: {stderr[-500:]}"
         )
@@ -218,6 +292,7 @@ def export_all(
     bitrate: str = "192k",
     on_progress: Callable[[int, int, Segment, Path], None] | None = None,
     stop_check: Callable[[], bool] | None = None,
+    copy_whole: bool = False,
 ) -> list[Path]:
     results: list[Path] = []
     for i, seg in enumerate(segments, start=1):
@@ -225,7 +300,7 @@ def export_all(
             raise RuntimeError("Export dibatalkan")
         out = export_segment(
             input_path, seg, output_dir, output_format, bitrate,
-            stop_check=stop_check,
+            stop_check=stop_check, copy_whole=copy_whole,
         )
         results.append(out)
         if on_progress:
