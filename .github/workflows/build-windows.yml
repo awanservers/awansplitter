@@ -14,6 +14,9 @@ permissions:
 jobs:
   build-windows:
     runs-on: windows-latest
+    # Backstop: build normal ~4 menit. Tanpa ini job yang macet
+    # (misal tes menggantung) baru berhenti di batas bawaan 6 jam.
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -48,10 +51,13 @@ jobs:
       # Crash v0.3.2 lolos karena GUI tidak pernah dibangun di CI;
       # export stuck v0.3.9/v0.3.10 lolos karena tes ffmpeg tidak ikut
       # jalan dan file tesnya pendek semua. Dua-duanya jangan terulang.
+      # faulthandler_timeout: tes yang menggantung >180 detik gagal
+      # dengan traceback (ketahuan tes + baris mana), bukan macet
+      # berjam-jam seperti run v0.3.12.
       - name: Run tests (logika + GUI offscreen + integrasi ffmpeg)
         env:
           QT_QPA_PLATFORM: offscreen
-        run: python -m pytest tests/ -v
+        run: python -m pytest tests/ -v -o faulthandler_timeout=180
 
       - name: Build EXE with PyInstaller
         run: |
