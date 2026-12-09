@@ -287,7 +287,11 @@ def detect_volume_valleys(
     for i, value in enumerate(smooth):
         lo = max(0, i - local_radius)
         hi = min(len(smooth), i + local_radius + 1)
-        if value > min(smooth[lo:hi]):
+        # Toleransi 0,5 dB: jendela-jendela di sekitar lembah nilainya
+        # hampir seri, dan pemenang serinya bisa beda antar-build ffmpeg
+        # (dither). Tanpa toleransi, titik potong bisa geser 1-2 detik
+        # hanya karena beda platform.
+        if value > min(smooth[lo:hi]) + 0.5:
             continue
         plo = max(0, i - prominence_radius)
         phi = min(len(smooth), i + prominence_radius + 1)
