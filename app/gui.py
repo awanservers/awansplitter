@@ -67,6 +67,7 @@ from .splitter import (
     segments_equal,
     segments_from_silences,
     segments_from_timestamps,
+    segments_whole,
 )
 
 STYLE = """
@@ -176,13 +177,15 @@ class ExportWorker(QThread):
     finished_ok = Signal(list)
     failed = Signal(str)
 
-    def __init__(self, input_path, segments, output_dir, output_format, bitrate="192k"):
+    def __init__(self, input_path, segments, output_dir, output_format,
+                 bitrate="192k", copy_whole=False):
         super().__init__()
         self.input_path = input_path
         self.segments = segments
         self.output_dir = output_dir
         self.output_format = output_format
         self.bitrate = bitrate
+        self.copy_whole = copy_whole
         self._stop_requested = False
 
     def request_stop(self):
@@ -198,6 +201,7 @@ class ExportWorker(QThread):
                 self.input_path, self.segments, self.output_dir,
                 self.output_format, bitrate=self.bitrate, on_progress=_cb,
                 stop_check=lambda: self._stop_requested,
+                copy_whole=self.copy_whole,
             )
             self.finished_ok.emit([str(p) for p in results])
         except Exception as exc:  # noqa: BLE001
@@ -792,6 +796,7 @@ class MainWindow(QMainWindow):
             "Bagi rata - jumlah lagu",
             "Bagi rata - per menit",
             "Otomatis - lembah volume (untuk mix DJ)",
+            "Tanpa potong (satu lagu utuh)",
         ])
         self.mode_combo.currentIndexChanged.connect(self._update_mode_ui)
         box_layout.addWidget(self.mode_combo)
@@ -867,6 +872,18 @@ class MainWindow(QMainWindow):
         self.equal_widget = QWidget()
         self.equal_widget.setLayout(equal_layout)
         box_layout.addWidget(self.equal_widget)
+
+        # Tanpa potong: tidak ada pengaturan. File diexport utuh, disalin
+        # apa adanya (format + kualitas asli). Cocok untuk lagu hasil
+        # download YouTube yang mau disimpan utuh, tidak dipotong.
+        self.no_cut_hint = QLabel(
+            "File tidak dipotong sama sekali. Saat export, file disalin "
+            "apa adanya (format dan kualitas asli, tanpa re-encode), "
+            "jadi hasilnya persis sama seperti file yang dipilih/didownload."
+        )
+        self.no_cut_hint.setObjectName("muted")
+        self.no_cut_hint.setWordWrap(True)
+        box_layout.addWidget(self.no_cut_hint)
 
         self.btn_detect = QPushButton("Deteksi Potongan")
         self.btn_detect.setObjectName("primary")
@@ -958,6 +975,14 @@ class MainWindow(QMainWindow):
         fmt_row.addWidget(self.bitrate_combo)
         fmt_row.addStretch()
         box_layout.addLayout(fmt_row)
+        # Mode tanpa potong: format/kualitas tidak berlaku (file disalin).
+        self.no_cut_format_hint = QLabel(
+            "Mode tanpa potong: format dan kualitas asli dipertahankan, "
+            "file disalin apa adanya.")
+        self.no_cut_format_hint.setObjectName("muted")
+        self.no_cut_format_hint.setWordWrap(True)
+        self.no_cut_format_hint.hide()
+        box_layout.addWidget(self.no_cut_format_hint)
         left_layout.addWidget(box)
 
         left_layout.addStretch()
@@ -1011,6 +1036,11 @@ class MainWindow(QMainWindow):
         return page
 
     def _refresh_page3(self):
+        # Mode tanpa potong: format/kualitas dikunci (file disalin asli).
+        no_cut = self.mode_combo.currentIndex() == 5
+        self.format_combo.setEnabled(not no_cut)
+        self.bitrate_combo.setEnabled(not no_cut)
+        self.no_cut_format_hint.setVisible(no_cut)
         # Ambil editan nama/waktu dari tabel halaman 2, kalau ada.
         if self.table.rowCount():
             try:
@@ -1501,9 +1531,14 @@ class MainWindow(QMainWindow):
             self.status_big.setText(f"Siap export {len(chosen)} dari {len(self.segments)} lagu")
         else:
             self.status_big.setText(f"Siap export {len(self.segments)} lagu")
-        self.current_file_label.setText(
-            f"Format {self.format_combo.currentText().upper()}  •  ke {self.output_edit.text()}"
-        )
+        if self.mode_combo.currentIndex() == 5:
+            self.current_file_label.setText(
+                f"Tanpa potong (file asli)  •  ke {self.output_edit.text()}"
+            )
+        else:
+            self.current_file_label.setText(
+                f"Format {self.format_combo.currentText().upper()}  •  ke {self.output_edit.text()}"
+            )
 
     def _go_back(self):
         if self.current_page > 0:
@@ -1621,6 +1656,9 @@ class MainWindow(QMainWindow):
         self.timestamp_edit.setVisible(mode == 1)
         self.equal_widget.setVisible(mode in (2, 3))
         self.valley_widget.setVisible(mode == 4)
+        self.no_cut_hint.setVisible(mode == 5)
+        self.btn_detect.setText(
+            "Pakai Lagu Utuh" if mode == 5 else "Deteksi Potongan")
 
     def pick_file(self):
         path, _ = QFileDialog.getOpenFileName(
@@ -1715,6 +1753,11 @@ class MainWindow(QMainWindow):
                     self.duration, valleys,
                     min_track_length=float(self.valley_track_combo.currentData()),
                 )
+            elif mode == 5:
+                # Tanpa potong: satu segmen utuh, nama dari nama file asli.
+                self.segments = segments_whole(
+                    self.duration, name=Path(self.input_path).stem)
+                self._log("Mode tanpa potong: lagu dipakai utuh.")
             else:
                 self.segments = segments_equal(
                     self.duration, minutes_per_part=float(self.minutes_combo.currentData())
@@ -1729,9 +1772,15 @@ class MainWindow(QMainWindow):
         try:
             self._fill_table()
             self._dirty = True
-            self.detect_status.setText(
-                f"Ditemukan {len(self.segments)} lagu. Cek tabel di bawah, edit kalau ada yang meleset, lalu klik Lanjut."
-            )
+            if mode == 5:
+                self.detect_status.setText(
+                    "Lagu utuh siap, tanpa potong. Export nanti menyalin "
+                    "file apa adanya. Klik Lanjut."
+                )
+            else:
+                self.detect_status.setText(
+                    f"Ditemukan {len(self.segments)} lagu. Cek tabel di bawah, edit kalau ada yang meleset, lalu klik Lanjut."
+                )
             self._log(f"Hasil: {len(self.segments)} lagu terdeteksi.")
             if mode == 0 and len(self.segments) <= 1:
                 self._log(
@@ -1801,9 +1850,20 @@ class MainWindow(QMainWindow):
         self.percent_label.setText("0%")
         self.btn_start_export.setEnabled(False)
         self.btn_open_folder.setEnabled(False)
+        # Salin apa adanya hanya kalau mode tanpa potong DAN segmennya
+        # memang satu lagu utuh. Kalau user sempat mengubah mode/tabel
+        # setelah deteksi, kembali ke export biasa supaya tidak salah
+        # menyalin file utuh berkali-kali.
+        copy_whole = (
+            self.mode_combo.currentIndex() == 5
+            and len(segments) == 1
+            and segments[0].start <= 0.5
+            and segments[0].end >= self.duration - 0.5
+        )
         self.worker = ExportWorker(
             self.input_path, segments, Path(output_dir),
             self.format_combo.currentText(), bitrate=self.bitrate_combo.currentData(),
+            copy_whole=copy_whole,
         )
         self.worker.progress.connect(self._on_export_progress)
         self.worker.finished_ok.connect(self._on_export_done)
