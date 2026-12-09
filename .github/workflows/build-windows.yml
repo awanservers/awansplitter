@@ -42,12 +42,16 @@ jobs:
           Copy-Item "$($ffmpegDir.FullName)/bin/ffplay.exe" ffmpeg/bin/ffplay.exe
           ffmpeg/bin/ffmpeg.exe -version
 
-      # Tes logika + smoke test GUI (MainWindow dibangun beneran, offscreen).
-      # Crash v0.3.2 lolos karena sebelumnya GUI tidak pernah dibangun di CI.
-      - name: Run tests (logika + smoke test GUI offscreen)
+      # Semua tes: logika + smoke test GUI (MainWindow dibangun beneran,
+      # offscreen) + integrasi ffmpeg (ffmpeg/bin sudah didownload di
+      # langkah sebelumnya, dan find_ffmpeg() memang mencarinya di sana).
+      # Crash v0.3.2 lolos karena GUI tidak pernah dibangun di CI;
+      # export stuck v0.3.9/v0.3.10 lolos karena tes ffmpeg tidak ikut
+      # jalan dan file tesnya pendek semua. Dua-duanya jangan terulang.
+      - name: Run tests (logika + GUI offscreen + integrasi ffmpeg)
         env:
           QT_QPA_PLATFORM: offscreen
-        run: python -m pytest tests/ -v -m "not ffmpeg"
+        run: python -m pytest tests/ -v
 
       - name: Build EXE with PyInstaller
         run: |
