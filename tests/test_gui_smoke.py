@@ -301,6 +301,57 @@ def test_mode_tanpa_potong():
         win.close()
 
 
+def test_kolom_nama_file_hasil():
+    """Kolom 'Nama file hasil' di halaman 3: mode tanpa potong terisi
+    nama asli dan bisa diganti; mode potong jadi nama dasar untuk lagu
+    yang belum diganti namanya, nama custom tidak berubah."""
+    _qapp()
+    from app.gui import MainWindow
+    from app.splitter import Segment
+
+    win = MainWindow()
+    try:
+        win.show()
+        # Tanpa potong: terisi otomatis dari nama asli.
+        win.mode_combo.setCurrentIndex(5)
+        win.segments = [Segment(1, 0.0, 200.0, name="Lagu Asli")]
+        win._fill_table()
+        win._refresh_page3()
+        assert win.output_name_edit.text() == "Lagu Asli"
+        win.output_name_edit.setText("Nama Baru")
+        chosen = win._get_export_segments()
+        assert [s.name for s in chosen] == ["Nama Baru"]
+        # Nama ketikan user tidak ditimpa isian otomatis saat refresh.
+        win._refresh_page3()
+        assert win.output_name_edit.text() == "Nama Baru"
+
+        # Mode potong: nama dasar hanya untuk nama bawaan.
+        win.mode_combo.setCurrentIndex(0)
+        win.segments = [
+            Segment(1, 0.0, 200.0),
+            Segment(2, 200.0, 400.0),
+            Segment(3, 400.0, 600.0, name="Judul Custom"),
+        ]
+        win._fill_table()
+        win.output_name_edit.setText("Deep House")
+        win._refresh_page3()
+        chosen = win._get_export_segments()
+        assert [s.name for s in chosen] == ["Deep House", "Deep House", "Judul Custom"]
+        assert chosen[0].display_name() == "01 - Deep House"
+        # Tabel halaman 3 ikut menampilkan nama hasil.
+        assert win.save_table.item(0, 2).text() == "Deep House"
+        assert win.save_table.item(2, 2).text() == "Judul Custom"
+        # Kolom dikosongkan: kembali ke nama bawaan.
+        win.output_name_edit.setText("")
+        win._sync_save_table_names()
+        assert win.save_table.item(0, 2).text() == "Lagu 1"
+        chosen = win._get_export_segments()
+        assert [s.name for s in chosen] == ["Lagu 1", "Lagu 2", "Judul Custom"]
+    finally:
+        win.segments = []
+        win.close()
+
+
 def test_close_saat_belum_export_minta_konfirmasi():
     _qapp()
     from PySide6.QtCore import QTimer
