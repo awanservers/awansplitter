@@ -270,6 +270,37 @@ def test_persen_dan_progress_tersembunyi_sebelum_export():
         win.close()
 
 
+def test_mode_tanpa_potong():
+    """Mode ke-6 'Tanpa potong': hint tampil, tombol berubah, format +
+    kualitas di halaman 3 dikunci (file disalin apa adanya)."""
+    _qapp()
+    from app.gui import MainWindow
+
+    win = MainWindow()
+    try:
+        win.show()
+        assert win.mode_combo.count() == 6
+        assert "Tanpa potong" in win.mode_combo.itemText(5)
+        win.mode_combo.setCurrentIndex(5)
+        assert not win.no_cut_hint.isHidden()
+        assert win.silence_widget.isHidden()
+        assert win.valley_widget.isHidden()
+        assert win.btn_detect.text() == "Pakai Lagu Utuh"
+        win._refresh_page3()
+        assert not win.format_combo.isEnabled()
+        assert not win.bitrate_combo.isEnabled()
+        assert not win.no_cut_format_hint.isHidden()
+        # Kembali ke mode lain: format/kualitas aktif lagi.
+        win.mode_combo.setCurrentIndex(0)
+        assert win.btn_detect.text() == "Deteksi Potongan"
+        win._refresh_page3()
+        assert win.format_combo.isEnabled()
+        assert win.bitrate_combo.isEnabled()
+        assert win.no_cut_format_hint.isHidden()
+    finally:
+        win.close()
+
+
 def test_close_saat_belum_export_minta_konfirmasi():
     _qapp()
     from PySide6.QtCore import QTimer
