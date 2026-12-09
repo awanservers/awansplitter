@@ -219,7 +219,10 @@ def test_pecah_ulang_segmen_dan_urungkan(tmp_path):
         win._resplit_row(0)
         assert _tunggu_sampai(lambda: len(win.segments) == 2), "tidak terpecah"
         poll.stop()
-        assert [round(s.start, 1) for s in win.segments] == [0.0, 3.5]
+        # Lembah di 3-4 detik; titik potong persisnya bisa geser ±1 detik
+        # antar-build ffmpeg, jadi terima rentang, bukan angka pasti.
+        assert win.segments[0].start == 0.0
+        assert 2.0 <= win.segments[1].start <= 4.5
 
         # Pecah lagi, klik 'Urungkan pecah' -> daftar kembali seperti semula.
         # (Predikat pakai flag klik, bukan len==1, karena len sudah 1
