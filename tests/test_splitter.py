@@ -16,12 +16,14 @@ from app.ffmpeg_utils import (
 )
 from app.splitter import (
     Segment,
+    _run_cancellable,
     export_all,
     resplit_segment,
     segments_equal,
     segments_from_cut_points,
     segments_from_silences,
     segments_from_timestamps,
+    segments_whole,
 )
 
 
@@ -220,6 +222,86 @@ def test_detect_volume_valleys_rentang(tmp_path):
     assert detect_volume_valleys(
         wav, min_track_length=1.0, prominence_db=3.0, start=0.0, end=2.0,
     ) == []
+
+
+def test_segments_whole():
+    segs = segments_whole(215.0, name="Lagu Saya")
+    assert len(segs) == 1
+    assert (segs[0].start, segs[0].end) == (0.0, 215.0)
+    assert segs[0].label == "Lagu Saya"
+
+
+def test_export_tanpa_potong_salin_apa_adanya(tmp_path):
+    src = tmp_path / "Lagu Saya.mp3"
+    src.write_bytes(b"isi-audio-asli" * 1000)
+    out_dir = tmp_path / "hasil"
+    results = export_all(
+        src, segments_whole(215.0, name="Lagu Saya"), out_dir,
+        copy_whole=True,
+    )
+    assert len(results) == 1
+    assert results[0].name == "Lagu Saya.mp3"
+    assert results[0].read_bytes() == src.read_bytes()
+
+
+def test_export_tanpa_potong_nama_diedit(tmp_path):
+    src = tmp_path / "download-yt.mp3"
+    src.write_bytes(b"x" * 500)
+    out_dir = tmp_path / "hasil"
+    results = export_all(
+        src, segments_whole(200.0, name="Judul Baru"), out_dir,
+        copy_whole=True,
+    )
+    assert results[0].name == "Judul Baru.mp3"
+    assert results[0].read_bytes() == b"x" * 500
+
+
+def test_export_tanpa_potong_folder_sama(tmp_path):
+    # Folder output = folder sumber, nama sama: tidak error, file utuh.
+    src = tmp_path / "Lagu Saya.mp3"
+    src.write_bytes(b"tetap" * 100)
+    results = export_all(
+        src, segments_whole(215.0, name="Lagu Saya"), tmp_path,
+        copy_whole=True,
+    )
+    assert results[0] == src
+    assert src.read_bytes() == b"tetap" * 100
+
+
+def test_run_cancellable_stderr_banjir_tidak_menggantung():
+    """Regresi bug 'export stuck di 20%': proses yang menulis stderr
+    sangat banyak (seperti ffmpeg export lagu panjang) tidak boleh
+    menggantung karena pipe tidak dikuras."""
+    import sys
+    import threading
+
+    cmd = [sys.executable, "-c",
+           "import sys; sys.stderr.write('x' * 3_000_000); "
+           "sys.stderr.write('SELESAI')"]
+    hasil = {}
+
+    def _jalan():
+        hasil["rc"], hasil["err"] = _run_cancellable(cmd)
+
+    t = threading.Thread(target=_jalan, daemon=True)
+    t.start()
+    t.join(timeout=20)
+    assert not t.is_alive(), "_run_cancellable menggantung (deadlock pipe)"
+    assert hasil["rc"] == 0
+    assert hasil["err"].endswith("SELESAI")
+
+
+def test_run_cancellable_bisa_dibatalkan():
+    import sys
+    import time
+
+    mulai = time.monotonic()
+    with pytest.raises(RuntimeError, match="dibatalkan"):
+        _run_cancellable(
+            [sys.executable, "-c", "import time; time.sleep(60)"],
+            stop_check=lambda: time.monotonic() - mulai > 0.3,
+        )
+    assert time.monotonic() - mulai < 10
 
 
 @pytest.mark.ffmpeg
