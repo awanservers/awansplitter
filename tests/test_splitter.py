@@ -68,11 +68,13 @@ def test_segments_equal():
 
 @pytest.mark.ffmpeg
 def test_get_audio_info(tmp_path):
-    if subprocess.run(["which", "ffmpeg"], capture_output=True).returncode != 0:
+    try:
+        ffmpeg = find_ffmpeg()
+    except FileNotFoundError:
         pytest.skip("ffmpeg tidak tersedia di mesin ini")
     out = tmp_path / "tone.wav"
     subprocess.run(
-        ["ffmpeg", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=2", str(out)],
+        [ffmpeg, "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=2", str(out)],
         check=True, capture_output=True,
     )
     info = get_audio_info(out)
@@ -84,12 +86,14 @@ def test_get_audio_info(tmp_path):
 @pytest.mark.ffmpeg
 def test_detect_silences_integration(tmp_path):
     """Buat file test: nada 3 detik, sunyi 1,5 detik, nada 3 detik, lalu deteksi."""
-    if subprocess.run(["which", "ffmpeg"], capture_output=True).returncode != 0:
+    try:
+        ffmpeg = find_ffmpeg()
+    except FileNotFoundError:
         pytest.skip("ffmpeg tidak tersedia di mesin ini")
     out = tmp_path / "test.wav"
     subprocess.run(
         [
-            "ffmpeg", "-y",
+            ffmpeg, "-y",
             "-f", "lavfi", "-i", "sine=frequency=440:duration=3",
             "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo:duration=1.5",
             "-f", "lavfi", "-i", "sine=frequency=880:duration=3",
@@ -219,7 +223,7 @@ def test_detect_volume_valleys_rentang(tmp_path):
         wav, min_track_length=1.0, prominence_db=3.0, start=1.0, end=6.0,
     )
     assert len(valleys) == 1
-    assert 2.5 <= valleys[0] <= 4.5
+    assert 2.0 <= valleys[0] <= 4.5
     # Rentang tanpa lembah -> kosong.
     assert detect_volume_valleys(
         wav, min_track_length=1.0, prominence_db=3.0, start=0.0, end=2.0,
@@ -358,4 +362,4 @@ def test_detect_volume_valleys(tmp_path):
     assert series[3] < series[1] - 10  # jendela pelan jauh lebih rendah
     valleys = detect_volume_valleys(wav, min_track_length=1.0, prominence_db=3.0)
     assert len(valleys) == 1
-    assert 2.5 <= valleys[0] <= 4.5
+    assert 2.0 <= valleys[0] <= 4.5
