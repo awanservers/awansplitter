@@ -961,19 +961,35 @@ class MainWindow(QMainWindow):
         out_row.addWidget(btn_out)
         box_layout.addLayout(out_row)
 
+        # Nama file hasil export. Mode tanpa potong: nama file-nya
+        # (terisi otomatis dari nama file asli). Mode potong: nama dasar
+        # untuk lagu yang belum diganti namanya (01 - <nama>, dst).
+        box_layout.addWidget(QLabel("Nama file hasil:"))
+        self.output_name_edit = QLineEdit()
+        self.output_name_edit.editingFinished.connect(self._sync_save_table_names)
+        box_layout.addWidget(self.output_name_edit)
+        self.output_name_hint = QLabel()
+        self.output_name_hint.setObjectName("muted")
+        self.output_name_hint.setWordWrap(True)
+        box_layout.addWidget(self.output_name_hint)
+
         fmt_row = QHBoxLayout()
         fmt_row.setSpacing(12)
-        fmt_row.addWidget(QLabel("Format:"))
+        fmt_label = QLabel("Format:")
+        fmt_label.setFixedWidth(52)
+        fmt_row.addWidget(fmt_label)
         self.format_combo = QComboBox()
         self.format_combo.setFixedWidth(110)
         self.format_combo.addItems(["mp3", "wav", "flac", "m4a"])
         fmt_row.addWidget(self.format_combo)
-        fmt_row.addWidget(QLabel("Kualitas MP3:"))
+        fmt_row.addStretch()
+        kualitas_label = QLabel("Kualitas MP3:")
+        kualitas_label.setFixedWidth(92)
+        fmt_row.addWidget(kualitas_label)
         self.bitrate_combo = _combo(
             [("128 kbps", "128k"), ("192 kbps", "192k"), ("320 kbps", "320k")],
             current="192k", width=110)
         fmt_row.addWidget(self.bitrate_combo)
-        fmt_row.addStretch()
         box_layout.addLayout(fmt_row)
         # Mode tanpa potong: format/kualitas tidak berlaku (file disalin).
         self.no_cut_format_hint = QLabel(
@@ -1047,10 +1063,79 @@ class MainWindow(QMainWindow):
                 self.segments = self._read_table_segments()
             except Exception:  # noqa: BLE001 - biarkan segmen lama dipakai
                 pass
+        # Kolom nama hasil: penjelasan + isian otomatis per mode.
+        if no_cut:
+            self.output_name_edit.setPlaceholderText("Nama file hasil export")
+            self.output_name_hint.setText(
+                "Nama file hasil export, tanpa ekstensi. "
+                "Kosong = nama file asli.")
+            if self.segments:
+                label = self.segments[0].label
+                current = self.output_name_edit.text()
+                # Isi otomatis dari nama asli, kecuali user sudah
+                # mengetik nama sendiri (jangan ditimpa).
+                if not current.strip() or current == getattr(
+                        self, "_auto_output_name", None):
+                    self.output_name_edit.setText(label)
+                    self._auto_output_name = label
+        else:
+            self.output_name_edit.setPlaceholderText(
+                "Kosong = nama bawaan (01 - Lagu 1, 02 - Lagu 2, ...)")
+            self.output_name_hint.setText(
+                "Nama dasar untuk lagu yang belum diganti namanya: "
+                "01 - <nama>, 02 - <nama>, dan seterusnya. Nama yang "
+                "sudah diedit per lagu tidak berubah.")
         if not self.segments:
             self.save_table.setRowCount(0)
             return
         self._fill_save_table()
+        self._sync_save_table_names()
+
+    def _apply_output_name(self, segments):
+        """Terapkan kolom 'Nama file hasil' ke segmen yang akan di-export."""
+        import re
+
+        text = self.output_name_edit.text().strip()
+        if not text or not segments:
+            return
+        if self.mode_combo.currentIndex() == 5:
+            if len(segments) == 1:
+                segments[0].name = text
+            return
+        old_base = getattr(self, "_applied_base_name", None)
+        for seg in segments:
+            if (not seg.name or re.fullmatch(r"Lagu \d+", seg.name)
+                    or seg.name == old_base):
+                seg.name = text
+        self._applied_base_name = text
+
+    def _sync_save_table_names(self):
+        """Samakan kolom Nama di tabel halaman 3 dengan kolom nama hasil,
+        supaya yang terlihat = nama file yang akan dibuat."""
+        import re
+
+        if not hasattr(self, "save_table") or not self.segments:
+            return
+        text = self.output_name_edit.text().strip()
+        no_cut = self.mode_combo.currentIndex() == 5
+        old_base = getattr(self, "_applied_base_name", None)
+        self.save_table.blockSignals(True)
+        for row, seg in enumerate(self.segments):
+            if row >= self.save_table.rowCount():
+                break
+            item = self.save_table.item(row, 2)
+            if item is None:
+                continue
+            if no_cut:
+                item.setText(text or seg.label)
+            elif text and (re.fullmatch(r"Lagu \d+", seg.label)
+                           or seg.label == old_base):
+                item.setText(text)
+            elif not text and old_base and item.text() == old_base:
+                item.setText(seg.label)
+        self.save_table.blockSignals(False)
+        if text and not no_cut:
+            self._applied_base_name = text
 
     def _on_save_table_changed(self, item):
         # Centang di kolom Simpan langsung menentukan lagu yang di-export.
@@ -1367,13 +1452,16 @@ class MainWindow(QMainWindow):
     def _get_export_segments(self) -> list[Segment]:
         """Hanya lagu yang dicentang di halaman 3 yang ikut di-export."""
         if not hasattr(self, "save_table") or self.save_table.rowCount() == 0:
-            return self._read_table_segments()
+            chosen = self._read_table_segments()
+            self._apply_output_name(chosen)
+            return chosen
         all_segs = self._read_table_segments()
         chosen = []
         for row in range(self.save_table.rowCount()):
             item = self.save_table.item(row, 0)
             if item is not None and item.checkState() == Qt.Checked:
                 chosen.append(all_segs[row])
+        self._apply_output_name(chosen)
         return chosen
 
     def _set_all_save_checked(self, checked: bool):
