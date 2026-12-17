@@ -527,6 +527,11 @@ class MainWindow(QMainWindow):
         # hasil deteksi yang belum di-export (rugi kalau tertutup).
         self._closing = False
         self._dirty = False
+        # Pilihan centang halaman 3 per segmen, kunci (start, end).
+        # Tanpa ini, tiap _refresh_page3 (pilih folder, balik halaman,
+        # edit nama) mengisi ulang tabel dan semua lagu tercentang lagi,
+        # jadi yang ke-export semua lagu, bukan yang dipilih user.
+        self._save_checked: dict[tuple[float, float], bool] = {}
         self.current_page = 0
         self._spin_timer = QTimer(self)
         self._spin_timer.timeout.connect(self._tick_spinner)
@@ -1137,9 +1142,18 @@ class MainWindow(QMainWindow):
         if text and not no_cut:
             self._applied_base_name = text
 
+    @staticmethod
+    def _segment_key(seg) -> tuple[float, float]:
+        return (round(seg.start, 3), round(seg.end, 3))
+
     def _on_save_table_changed(self, item):
-        # Centang di kolom Simpan langsung menentukan lagu yang di-export.
-        return
+        # Centang di kolom Simpan menentukan lagu yang di-export; simpan
+        # pilihannya supaya tidak kereset saat tabel diisi ulang.
+        if item.column() != 0 or item.row() >= len(self.segments):
+            return
+        seg = self.segments[item.row()]
+        self._save_checked[self._segment_key(seg)] = (
+            item.checkState() == Qt.Checked)
 
     def _fill_save_table(self):
         self.save_table.blockSignals(True)
@@ -1148,7 +1162,10 @@ class MainWindow(QMainWindow):
         for i, seg in enumerate(self.segments):
             check = QTableWidgetItem()
             check.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled)
-            check.setCheckState(Qt.Checked)
+            # Hormati pilihan centang user sebelumnya; segmen baru
+            # (hasil deteksi/pecah) default tercentang.
+            checked = self._save_checked.get(self._segment_key(seg), True)
+            check.setCheckState(Qt.Checked if checked else Qt.Unchecked)
             self.save_table.setItem(i, 0, check)
             self.save_table.setItem(i, 1, QTableWidgetItem(str(seg.index)))
             self.save_table.setItem(i, 2, QTableWidgetItem(seg.label))
@@ -1469,6 +1486,8 @@ class MainWindow(QMainWindow):
             item = self.save_table.item(row, 0)
             if item is not None:
                 item.setCheckState(Qt.Checked if checked else Qt.Unchecked)
+            if row < len(self.segments):
+                self._save_checked[self._segment_key(self.segments[row])] = checked
 
     def _select_all_save(self):
         self._set_all_save_checked(True)
@@ -1783,6 +1802,7 @@ class MainWindow(QMainWindow):
         self.input_path = path
         self.segments = []
         self._dirty = False
+        self._save_checked = {}
         self.table.setRowCount(0)
         self.detect_status.setText("Belum dideteksi. Klik Deteksi Potongan di halaman 2.")
         try:
@@ -1860,6 +1880,8 @@ class MainWindow(QMainWindow):
         try:
             self._fill_table()
             self._dirty = True
+            # Hasil deteksi baru: semua lagu default tercentang lagi.
+            self._save_checked = {}
             if mode == 5:
                 self.detect_status.setText(
                     "Lagu utuh siap, tanpa potong. Export nanti menyalin "
