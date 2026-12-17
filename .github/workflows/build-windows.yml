@@ -36,7 +36,27 @@ jobs:
       - name: Download ffmpeg (static build)
         shell: pwsh
         run: |
-          Invoke-WebRequest -Uri "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip" -OutFile ffmpeg.zip
+          # gyan.dev pernah 503 (2026-12-17, build v0.3.17 gagal di sini):
+          # coba beberapa kali, lalu fallback ke build BtbN di GitHub.
+          $urls = @(
+            "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip",
+            "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip"
+          )
+          $downloaded = $false
+          foreach ($url in $urls) {
+            foreach ($attempt in 1..3) {
+              try {
+                Invoke-WebRequest -Uri $url -OutFile ffmpeg.zip
+                $downloaded = $true
+                break
+              } catch {
+                Write-Host "Gagal download $url (percobaan $attempt): $_"
+                Start-Sleep -Seconds 10
+              }
+            }
+            if ($downloaded) { break }
+          }
+          if (-not $downloaded) { throw "Download ffmpeg gagal dari semua sumber" }
           Expand-Archive ffmpeg.zip -DestinationPath ffmpeg-extracted
           $ffmpegDir = Get-ChildItem ffmpeg-extracted -Directory | Select-Object -First 1
           New-Item -ItemType Directory -Force -Path ffmpeg/bin | Out-Null
