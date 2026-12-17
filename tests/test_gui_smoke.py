@@ -360,6 +360,48 @@ def test_kolom_nama_file_hasil():
         win.close()
 
 
+def test_centang_tidak_kereset_saat_refresh_halaman3():
+    """Regresi bug 2026-12-17: lagu yang tidak dicentang ikut ke-export
+    karena _fill_save_table selalu mencentang semua baris tiap refresh
+    (pilih folder output, balik halaman, edit nama). Pilihan centang
+    user harus bertahan melewati refresh."""
+    _qapp()
+    from PySide6.QtCore import Qt
+
+    from app.gui import MainWindow
+    from app.splitter import Segment
+
+    win = MainWindow()
+    try:
+        win.show()
+        win.segments = [
+            Segment(1, 0.0, 200.0),
+            Segment(2, 200.0, 400.0),
+            Segment(3, 400.0, 600.0),
+        ]
+        win._fill_table()
+        win._refresh_page3()
+        # User hanya mau lagu 2: hilangkan centang lagu 1 dan 3.
+        win.save_table.item(0, 0).setCheckState(Qt.Unchecked)
+        win.save_table.item(2, 0).setCheckState(Qt.Unchecked)
+        assert [s.index for s in win._get_export_segments()] == [2]
+        # Refresh seperti saat pilih folder / kembali ke halaman 3:
+        # centang tidak boleh balik semua.
+        win._refresh_page3()
+        states = [win.save_table.item(r, 0).checkState() == Qt.Checked
+                  for r in range(3)]
+        assert states == [False, True, False]
+        assert [s.index for s in win._get_export_segments()] == [2]
+        # Batalkan Semua lalu refresh: tetap tidak ada yang tercentang.
+        win._deselect_all_save()
+        win._refresh_page3()
+        assert win._get_export_segments() == []
+    finally:
+        win._dirty = False
+        win.segments = []
+        win.close()
+
+
 def test_close_saat_belum_export_minta_konfirmasi():
     _qapp()
     from PySide6.QtCore import QTimer
